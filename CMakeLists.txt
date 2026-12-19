@@ -38,7 +38,7 @@ endfunction()
 offbeat_part(library sqlite3)
 target_link_libraries(offbeat_library PRIVATE tag)
 target_include_directories(offbeat_library SYSTEM PRIVATE ${taglib_SOURCE_DIR}/taglib ${taglib_SOURCE_DIR}/taglib/toolkit
-  ${taglib_SOURCE_DIR}/taglib/mpeg/id3v2 ${taglib_BINARY_DIR})
+  ${taglib_SOURCE_DIR}/taglib/mpeg/id3v2 ${taglib_SOURCE_DIR}/taglib/mp4 ${taglib_BINARY_DIR})
 offbeat_part(decode)
 offbeat_part(analysis offbeat_decode)
 offbeat_part(recommend)
@@ -51,7 +51,7 @@ add_executable(offbeat src/main.cpp)
 target_link_libraries(offbeat PRIVATE offbeat_app)
 
 enable_testing()
-foreach(part library analysis recommend player app)  # tests/<part>_test.cpp: plain asserts, no framework
+foreach(part decode library analysis recommend player app)  # tests/<part>_test.cpp: plain asserts, no framework
   if(EXISTS ${CMAKE_SOURCE_DIR}/tests/${part}_test.cpp)
     add_executable(${part}_test tests/${part}_test.cpp)
     target_compile_options(${part}_test PRIVATE -Wall -Wextra -UNDEBUG)

@@ -1,4 +1,6 @@
-// The one place that compiles miniaudio and stb_vorbis. Decodes mp3, flac, wav and ogg to float samples.
+// The one place that compiles miniaudio and stb_vorbis. Decodes mp3, flac, wav and ogg Vorbis to float
+// samples by itself, and everything else ffmpeg knows (m4a, opus, wma, ape, wv, aiff, ...) through the ffmpeg
+// program when it is installed.
 #pragma once
 #include <cstddef>
 #include <memory>
