@@ -74,6 +74,12 @@ void draw_icon(QPainter& p, Icon icon, const QColor& c) {  // on a 24 x 24 grid
             p.drawEllipse(QPointF(x, y), 2.2, 2.2);
         }
         break;
+    case Icon::equaliser:
+        for (const auto& [x, y] : {std::pair{6., 9.}, {12., 15.}, {18., 7.}}) {
+            line({{x, 4}, {x, 20}});
+            p.fillRect(QRectF(x - 2.6, y - 1.6, 5.2, 3.2), c);
+        }
+        break;
     case Icon::play: fill({{8, 5}, {19, 12}, {8, 19}}); break;
     case Icon::pause: p.fillRect(QRectF(6.5, 5, 4, 14), c); p.fillRect(QRectF(13.5, 5, 4, 14), c); break;
     case Icon::next: fill({{6, 6}, {15, 12}, {6, 18}}); line({{18, 6}, {18, 18}}); break;
@@ -133,17 +139,21 @@ QIcon icon(Icon i, const QColor& normal, const QColor& checked) {
 }
 
 QIcon app_icon() {  // as packaging/offbeat.svg
-    QPixmap pixmap(128, 128);
+    QPixmap pixmap(256, 256);
     pixmap.fill(Qt::transparent);
     QPainter p(&pixmap);
     p.setRenderHint(QPainter::Antialiasing);
+    p.scale(2, 2);
     p.setPen(Qt::NoPen);
-    p.setBrush(colour::panel);
+    QLinearGradient back(0, 4, 0, 124);
+    back.setColorAt(0, QColor(0xf9, 0xbd, 0x7c));
+    back.setColorAt(1, QColor(0xe2, 0x7d, 0x3c));
+    p.setBrush(back);
     p.drawRoundedRect(QRectF(4, 4, 120, 120), 28, 28);
-    const int heights[] = {30, 62, 44, 76, 36};
+    const int tops[] = {50, 34, 44, 18, 48}, heights[] = {28, 60, 40, 60, 32};  // the fourth is off the beat
     for (int i = 0; i < 5; ++i) {
-        p.setBrush(i == 3 ? colour::accent : colour::text);
-        p.drawRoundedRect(QRectF(25 + i * 17, 64 - heights[i] / 2.0 - (i == 3 ? 8 : 0), 10, heights[i]), 5, 5);
+        p.setBrush(i == 3 ? QColor(0xff, 0xf8, 0xee) : QColor(0x2a, 0x1a, 0x12));
+        p.drawRoundedRect(QRectF(22 + i * 18, tops[i], 12, heights[i]), 6, 6);
     }
     return pixmap;
 }

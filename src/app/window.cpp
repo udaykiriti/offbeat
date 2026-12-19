@@ -114,7 +114,14 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
 
     pages_ = new QStackedWidget;
     lyrics_ = new LyricsPage(controller_, shared_);
-    for (QWidget* page : {make_home(), make_library(), make_songs(), make_queue(), make_settings(), static_cast<QWidget*>(lyrics_)}) pages_->addWidget(page);
+    equaliser_ = new EqPage(qs(lib_.setting("eq_speakers")), qs(lib_.setting("eq_headphones")));
+    player_.set_equaliser(equaliser_->curve());
+    connect(equaliser_, &EqPage::heard, this, [this](const Equaliser::Curve& c) { player_.set_equaliser(c); });
+    connect(equaliser_, &EqPage::edited, this, [this](Output o, const QString& curve) {
+        guarded([&] { lib_.set_setting(o == Output::headphones ? "eq_headphones" : "eq_speakers", curve.toStdString()); });
+    });
+    if (output == Player::Output::device) connect(new Outputs(this), &Outputs::changed, equaliser_, &EqPage::set_output);
+    for (QWidget* page : {make_home(), make_library(), make_songs(), make_queue(), make_settings(), static_cast<QWidget*>(lyrics_), static_cast<QWidget*>(equaliser_)}) pages_->addWidget(page);
     bar_ = new PlayerBar(controller_, player_, shared_);
     auto* middle = new QHBoxLayout;
     middle->setSpacing(0);
@@ -230,7 +237,14 @@ QWidget* Window::make_sidebar() {
     auto* v = new QVBoxLayout(side);
     v->setContentsMargins(14, 20, 14, 14);
     v->setSpacing(3);
-    v->addWidget(label("offbeat", "brand"));
+    auto* brand = new QHBoxLayout;
+    brand->setContentsMargins(10, 0, 0, 0);
+    brand->setSpacing(10);
+    auto* logo = new QLabel;
+    logo->setPixmap(app_icon().pixmap(QSize(30, 30), devicePixelRatioF()));
+    brand->addWidget(logo);
+    brand->addWidget(label("offbeat", "brand"), 1);
+    v->addLayout(brand);
     v->addSpacing(16);
     nav_ = new QButtonGroup(this);
     const auto add = [&](int id, Icon i, const QString& text) {
@@ -244,6 +258,7 @@ QWidget* Window::make_sidebar() {
     add(library, Icon::library, tr("Library"));
     add(kLikedButton, Icon::heart, tr("Liked songs"));
     add(queue, Icon::queue, tr("Queue"));
+    add(equaliser, Icon::equaliser, tr("Equaliser"));
     add(settings, Icon::settings, tr("Settings"));
     connect(nav_, &QButtonGroup::idClicked, this, [this](int id) {
         if (id == kLikedButton) show_group(View::liked, {});

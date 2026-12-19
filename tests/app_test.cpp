@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QPushButton>
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
@@ -315,7 +316,7 @@ void test_window(const fs::path& dir) {
         assert(lib.features().size() == 6);
         auto* table = w.findChild<TrackTable*>("allsongs");
         wait_for([&] { return table->songs().rowCount() == 6; });
-        for (const auto page : {Window::library, Window::queue, Window::settings, Window::home}) {
+        for (const auto page : {Window::library, Window::queue, Window::settings, Window::equaliser, Window::home}) {
             w.go(page);
             assert(!w.grab().isNull());
         }
@@ -359,6 +360,44 @@ void test_window(const fs::path& dir) {
         assert(lib.playlist_image(list).empty());
     }  // closes while a song is loaded
     Window again(db, Player::Output::none);  // and at once while it is still starting
+}
+
+void test_equaliser() {
+    const QByteArray info = R"({"default_sink_name":"b"})";
+    const auto kind = [&](const char* sink) { return output_kind(info, QByteArray(R"([{"name":"a","active_port":"Headphones"},)") + sink + "]"); };
+    assert(kind(R"({"name":"b","active_port":"[Out] Speaker","ports":[{"name":"[Out] Speaker","type":"Speaker"}]})") == Output::speakers);
+    assert(kind(R"({"name":"b","active_port":"[Out] Headphones","ports":[{"name":"[Out] Headphones","type":"Headphones"}]})") == Output::headphones);
+    assert(kind(R"({"name":"b","active_port":"x","ports":[{"name":"x","type":"Headset"},{"name":"y","type":"Speaker"}]})") == Output::headphones);
+    assert(kind(R"({"name":"b","active_port":"x","ports":[{"name":"x","type":"HDMI"},{"name":"y","type":"Headphones"}]})") == Output::speakers);
+    assert(kind(R"({"name":"b","active_port":"headphone-output","properties":{"device.form_factor":"speaker"}})") == Output::speakers);
+    assert(kind(R"({"name":"b","active_port":null,"properties":{"device.form_factor":"headset"}})") == Output::headphones);
+    assert(!kind(R"({"name":"c"})") && !output_kind("", "") && !output_kind(info, "oops") && !output_kind("{}", "[{}]"));
+
+    const Equaliser::Curve mine{1, -2.5, 0, 0, 0, 0, 0, 0, 0, 12};
+    assert(to_curve(to_text(mine)) == mine && to_curve("") == Equaliser::Curve{} && to_curve("1,2,3") == Equaliser::Curve{});
+    assert(to_curve("99,0,0,0,0,0,0,0,0,0") == Equaliser::Curve{} && to_curve("nan,0,0,0,0,0,0,0,0,0") == Equaliser::Curve{});
+    EqPage page(to_text(mine), "");
+    std::vector<Equaliser::Curve> heard;
+    QStringList saved;
+    QObject::connect(&page, &EqPage::heard, [&](const Equaliser::Curve& c) { heard.push_back(c); });
+    QObject::connect(&page, &EqPage::edited, [&](Output o, const QString& c) { saved << (o == Output::headphones ? "h " : "s ") + c; });
+    const auto click = [&](const char* text) {
+        for (auto* b : page.findChildren<QPushButton*>())
+            if (b->text() == text) return b->click();
+        assert(!"no such button");
+    };
+    page.set_output(Output::headphones);
+    click("Bass boost");
+    assert(heard.size() == 2 && heard[0] == Equaliser::Curve{} && heard[1][0] == 6 && saved.size() == 1 && saved[0].startsWith("h 6,"));
+    page.set_output(Output::speakers);  // unplugged: the other curve is back
+    assert(heard.size() == 3 && heard[2] == mine);
+    click("Headphones");  // a look at the other one changes nothing that is heard
+    click("Vocal");
+    assert(heard.size() == 3 && saved.size() == 2 && saved[1].startsWith("h -4,"));
+    page.set_output(Output::headphones);
+    assert(heard.size() == 4 && heard[3][0] == -4);
+    page.findChild<QSlider*>()->setValue(5);
+    assert(heard.back()[0] == 2.5F && heard.back()[5] == 3.5F);
 }
 
 // Without ffmpeg an opus file is skipped with a reason, and not given up for good.
@@ -409,6 +448,7 @@ int main(int argc, char** argv) {
     test_gain();
     test_models(s);
     test_window(dir);
+    test_equaliser();
     test_without_ffmpeg(dir);
     test_failures(s);  // last: it damages a file
     fs::remove_all(dir);

@@ -137,6 +137,7 @@ struct Player::Impl {
     std::uint64_t my_applied = 0;
     float master = 1, vol = -1, limit = 1;
     bool frozen = false;
+    Equaliser eq{Player::kRate};
 
     // Worker only.
     std::vector<std::unique_ptr<Voice>> voices;
@@ -280,6 +281,7 @@ struct Player::Impl {
                         ++k;
                     }
                 }
+                eq.run(l, r);
                 // shortcut: the limiter has no look-ahead, so a hard peak is flattened; add 2 ms if gains above +6 dB get common
                 const float peak = std::max(std::abs(l), std::abs(r));
                 if (peak * limit > 1) limit = 1 / peak;
@@ -626,6 +628,8 @@ void Player::set_crossfade(double seconds) {
     d_->fade.store(std::lround(sane(seconds, 0, 60) * kRate));
     d_->order([](Mail& b) { b.refit = true; });
 }
+
+void Player::set_equaliser(const Equaliser::Curve& db) { d_->eq.set(db); }
 
 bool Player::playing() const { return current() != 0 && !d_->paused.load(); }
 

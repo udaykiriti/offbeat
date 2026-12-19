@@ -1,10 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1a1d23"/>
-  <g fill="#ece9e3">
-    <rect x="25" y="49" width="10" height="30" rx="5"/>
-    <rect x="42" y="33" width="10" height="62" rx="5"/>
-    <rect x="59" y="42" width="10" height="44" rx="5"/>
-    <rect x="93" y="46" width="10" height="36" rx="5"/>
-  </g>
-  <rect x="76" y="18" width="10" height="76" rx="5" fill="#f2a65a"/>
+  <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#f9bd7c"/>
+    <stop offset="1" stop-color="#e27d3c"/>
+  </linearGradient>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#back)"/>
+  <rect x="22" y="50" width="12" height="28" rx="6" fill="#2a1a12"/>
+  <rect x="40" y="34" width="12" height="60" rx="6" fill="#2a1a12"/>
+  <rect x="58" y="44" width="12" height="40" rx="6" fill="#2a1a12"/>
+  <rect x="76" y="18" width="12" height="60" rx="6" fill="#fff8ee"/>
+  <rect x="94" y="48" width="12" height="32" rx="6" fill="#2a1a12"/>
 </svg>

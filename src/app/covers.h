@@ -18,7 +18,7 @@ inline const QColor text{0xec, 0xe9, 0xe3}, dim{0xa6, 0xa8, 0xad}, accent{0xf2, 
 }  // namespace colour
 
 enum class Icon { home, library, heart, heart_full, queue, settings, play, pause, next, previous, shuffle, repeat, repeat_one,
-                  volume, mute, plus, search, playlist, back, lyrics };
+                  volume, mute, plus, search, playlist, back, lyrics, equaliser };
 QPixmap icon_pixmap(Icon icon, int size, const QColor& colour, qreal dpr);
 QIcon icon(Icon i, const QColor& normal = colour::dim, const QColor& checked = colour::accent);
 QIcon app_icon();

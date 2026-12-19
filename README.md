@@ -1,4 +1,18 @@
+<div align="center">
+
+<img src="packaging/offbeat.svg" width="112" alt="offbeat icon">
+
 # offbeat
+
+<a href="https://github.com/udaykiriti/offbeat/blob/main/LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e27d3c"></a>
+<a href="https://isocpp.org"><img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white"></a>
+<a href="https://www.qt.io"><img alt="Qt 6.4 or newer" src="https://img.shields.io/badge/Qt-6.4%2B-41CD52?logo=qt&logoColor=white"></a>
+<a href="https://github.com/udaykiriti/offbeat#install"><img alt="Linux" src="https://img.shields.io/badge/platform-Linux-FCC624?logo=linux&logoColor=black"></a>
+<a href="https://github.com/udaykiriti/offbeat#formats"><img alt="ffmpeg optional" src="https://img.shields.io/badge/ffmpeg-optional-007808?logo=ffmpeg&logoColor=white"></a>
+<a href="https://github.com/udaykiriti/offbeat#how-it-picks-songs"><img alt="Works offline" src="https://img.shields.io/badge/works-100%25%20offline-2d5248"></a>
+<a href="https://github.com/udaykiriti/offbeat/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/udaykiriti/offbeat?color=5a3348"></a>
+
+</div>
 
 An offline music player for Linux that learns your taste. A music library and player in the spirit of
 Clementine and Strawberry, with recommendations worked out on your own computer: from what your songs
@@ -13,6 +27,7 @@ sound like, and from what you play, finish and skip. No account, no streaming, n
 - **Smart shuffle:** mixes the order and keeps songs by one artist apart
 - **Lyrics:** follow the song line by line, and a click on a line jumps there
 - **Playback:** gapless, or with a crossfade of up to 12 seconds, at an even loudness
+- **Equaliser:** ten bands and presets, with one curve for speakers and one for headphones, switched when you plug them in
 - **Library:** songs, albums, artists, liked songs, instant search, playlists with M3U import and export
 - **Playlist images:** choose any picture under Edit playlist; offbeat keeps its own small copy
 - **Desktop:** media keys and player controls through MPRIS, one window that opens files from your file manager
@@ -25,7 +40,9 @@ Your music files are only ever read, never changed.
 
 ![Lyrics that follow the song](docs/lyrics.png)
 
-![A playlist with its own image](docs/playlist.png)
+| Playlist with its own image | Equaliser |
+|---|---|
+| ![A playlist with its own image](docs/playlist.png) | ![The equaliser](docs/equaliser.png) |
 
 The songs, artists and lyrics in the pictures are made up.
 
@@ -37,6 +54,8 @@ The songs, artists and lyrics in the pictures are made up.
 | M4A and M4B (AAC, ALAC), Opus, WMA, WavPack, AIFF, TTA, APE, Musepack, DSF | `ffmpeg` installed |
 
 APE, Musepack and DSF have not been tested with real files yet.
+
+Switching the equaliser by itself needs `pactl` (package `pulseaudio-utils`), which works with PipeWire too.
 
 **Lyrics** come from a `Song.lrc` or `Song.txt` next to `Song.mp3`, or from the song's tags. Lines light up
 in time only when the lyrics have times, as `.lrc` files do. offbeat does not download lyrics.

@@ -5,7 +5,7 @@ QLabel, QCheckBox { color: #ece9e3; background: transparent; }
 QToolTip { color: #ece9e3; background: #2b3039; border: 1px solid #3a404b; padding: 5px 8px; }
 
 #sidebar { background: #1a1d23; }
-#brand { font-size: 18pt; font-weight: 700; padding-left: 10px; }
+#brand { font-size: 18pt; font-weight: 700; }
 #sidehead { font-size: 9.5pt; font-weight: 600; color: #a6a8ad; padding-left: 10px; }
 #status { font-size: 9pt; color: #a6a8ad; padding: 4px; }
 #title { font-size: 22pt; font-weight: 700; }
@@ -48,10 +48,14 @@ QLineEdit { color: #ece9e3; background: #24282f; border: 1px solid transparent; 
 QLineEdit:focus { border: 1px solid #f2a65a; }
 
 QSlider { min-height: 20px; }
+QSlider:vertical { min-width: 24px; }
 QSlider::groove:horizontal { height: 4px; border-radius: 2px; background: #3a404b; }
 QSlider::sub-page:horizontal { height: 4px; border-radius: 2px; background: #ece9e3; }
 QSlider::sub-page:horizontal:hover, QSlider::sub-page:horizontal:focus { background: #f2a65a; }
 QSlider::handle:horizontal { width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; background: #ece9e3; }
+QSlider::groove:vertical { width: 4px; border-radius: 2px; background: #3a404b; }
+QSlider::handle:vertical { width: 16px; height: 16px; margin: 0 -6px; border-radius: 8px; background: #ece9e3; }
+QSlider::handle:vertical:hover, QSlider::handle:vertical:focus { background: #f2a65a; }
 QSlider::handle:horizontal:focus { background: #f2a65a; }
 QSlider::sub-page:horizontal:disabled, QSlider::handle:horizontal:disabled { background: #3a404b; }
 QProgressBar { border: none; border-radius: 2px; background: #2b3039; }

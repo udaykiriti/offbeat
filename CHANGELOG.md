@@ -33,3 +33,9 @@ entry, icon and `cmake --install`. README with screenshots. Tests: `library`, `a
 Edit playlist, or a right-click on one in the sidebar, has "Choose image…" and "Remove image". The picture
 is cut to a square and kept in the library file, so the original may move or go. Without one, a playlist
 shows the covers of its songs as before. Tests: in `library` and `app`.
+
+## 7. Equaliser, new icon
+Ten bands with the presets Flat, Bass boost, Vocal and Treble boost, on a page of its own. Speakers and
+headphones each keep their curve, and offbeat switches when the sound server does. A curve that lifts some
+bands turns everything down by as much, so nothing distorts; a flat one leaves the samples untouched.
+New icon, also in the sidebar; README with badges. Tests: in `player` and `app`.

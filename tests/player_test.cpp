@@ -340,6 +340,61 @@ void loudness_and_levels() {
     p.levels(nullptr, 0);
 }
 
+void equaliser() {
+    const auto level = [](const std::vector<float>& x) {  // of a sine, over the last half second
+        double sum = 0;
+        for (std::size_t i = x.size() - kRate; i < x.size(); ++i) sum += x[i] * x[i];
+        return 10 * std::log10(2 * sum / kRate);
+    };
+    const double quiet = 20 * std::log10(0.1);
+    for (std::size_t b = 0; b < Equaliser::kBands; ++b) {
+        const auto tone = wav("tone.wav", 3 * kRate, sine(Equaliser::hz(b), 0.1));
+        Player p(Player::Output::none);
+        Equaliser::Curve c{};
+        c[b] = -12;  // down: the band alone changes, the rest stays
+        p.set_equaliser(c);
+        p.play({1, tone});
+        assert(near(level(pull(p, 1.5)), quiet - 12, 0.1));
+        c[b] = 12;   // up: the loudest point comes out as it was, so nothing can clip
+        p.set_equaliser(c);
+        assert(near(level(pull(p, 1.5)), quiet, 0.1));
+    }
+    // A boost turns down what lies far away from it.
+    const auto high = wav("high.wav", 3 * kRate, sine(8000, 0.1));
+    Player p(Player::Output::none);
+    p.set_equaliser({6, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    p.play({1, high});
+    assert(near(level(pull(p, 1)), quiet - 6, 0.1));
+    // Changing the curve does not click: no step is larger than the tone's own.
+    const auto low = wav("low.wav", 4 * kRate, sine(100, 0.5));
+    p.play({2, low});
+    pull(p, 0.5);
+    float step = 0, last = 0;
+    bool first = true;
+    for (int i = 0; i < 40; ++i) {
+        Equaliser::Curve c{};
+        if (i % 2) c.fill(i % 4 == 1 ? 12.F : -12.F);
+        p.set_equaliser(c);
+        const auto x = pull(p, 0.05);
+        for (std::size_t k = 0; k < x.size(); k += 2) {
+            if (!first) step = std::max(step, std::abs(x[k] - last));
+            last = x[k], first = false;
+        }
+    }
+    std::printf("equaliser: largest step %f\n", static_cast<double>(step));
+    assert(step < 0.02F);
+    // Flat again, the samples are exactly those of the file.
+    p.set_equaliser({});
+    pull(p, 1);
+    const auto x = pull(p, 0.1);
+    Player plain(Player::Output::none);
+    plain.play({1, low});
+    plain.render(std::vector<float>(2 * 168000).data(), 168000);  // 0.5 + 40 * 0.05 + 1 s
+    assert(x == pull(plain, 0.1));
+    p.set_equaliser({1e9F, std::nanf(""), -1e9F, 0, 0, 0, 0, 0, 0, 0});  // pull() checks the result
+    pull(p, 0.2);
+}
+
 // One thread gives quick random orders while another pulls sound; the player goes away in whatever state it is in.
 void storm() {
     std::vector<std::string> files;
@@ -431,6 +486,7 @@ int main() {
     unreadable();
     damaged();
     loudness_and_levels();
+    equaliser();
     storm();
     std::filesystem::remove_all(dir);
     std::puts("player: ok");
