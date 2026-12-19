@@ -1,5 +1,7 @@
 #include "library/tags.h"
 
+#include <mp4properties.h>
+
 #include <strings.h>
 
 #include <algorithm>
@@ -62,6 +64,24 @@ std::string clean_text(std::string_view raw) {
     }
     const auto first = out.find_first_not_of(' ');
     return first == std::string::npos ? "" : out.substr(first, out.find_last_not_of(' ') - first + 1);
+}
+
+AudioFacts audio_facts(const std::string& path) {
+    try {
+        TagLib::FileStream stream(path.c_str(), true);
+        if (!stream.isOpen()) return {};
+        const TagLib::FileRef file(&stream);
+        const auto* audio = file.isNull() ? nullptr : file.audioProperties();
+        if (!audio) return {};
+        std::string kind = fs::path(path).extension();
+        std::transform(kind.begin(), kind.end(), kind.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        bool lossless = false;
+        for (const char* k : {".flac", ".wav", ".aiff", ".aif", ".ape", ".wv", ".tta", ".dsf"}) lossless |= kind == k;
+        if (const auto* mp4 = dynamic_cast<const TagLib::MP4::Properties*>(audio)) lossless = mp4->codec() == TagLib::MP4::Properties::ALAC;
+        return {audio->bitrate(), audio->sampleRate(), lossless};
+    } catch (const std::exception&) {
+        return {};
+    }
 }
 
 std::string read_tags(const std::string& path, Track& out) {

@@ -120,8 +120,13 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
     connect(equaliser_, &EqPage::edited, this, [this](Output o, const QString& curve) {
         guarded([&] { lib_.set_setting(o == Output::headphones ? "eq_headphones" : "eq_speakers", curve.toStdString()); });
     });
+    duplicates_ = new DuplicatesPage(db);
+    connect(duplicates_, &DuplicatesPage::back_requested, this, [this] { go(settings); });
+    connect(duplicates_, &DuplicatesPage::play_requested, this, [this](TrackId t) {
+        if (catalog_.find(t)) controller_.play({t}, 0, true);
+    });
     if (output == Player::Output::device) connect(new Outputs(this), &Outputs::changed, equaliser_, &EqPage::set_output);
-    for (QWidget* page : {make_home(), make_library(), make_songs(), make_queue(), make_settings(), static_cast<QWidget*>(lyrics_), static_cast<QWidget*>(equaliser_)}) pages_->addWidget(page);
+    for (QWidget* page : {make_home(), make_library(), make_songs(), make_queue(), make_settings(), static_cast<QWidget*>(lyrics_), static_cast<QWidget*>(equaliser_), static_cast<QWidget*>(duplicates_)}) pages_->addWidget(page);
     bar_ = new PlayerBar(controller_, player_, shared_);
     auto* middle = new QHBoxLayout;
     middle->setSpacing(0);
@@ -185,7 +190,7 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
     shortcut(Qt::Key_L, [flip] { flip(lyrics); });  // text fields take the letter by themselves
     shortcut(Qt::CTRL | Qt::Key_Left, [this] { controller_.previous(); });
     shortcut(Qt::CTRL | Qt::Key_Right, [this] { controller_.next(); });
-    shortcut(Qt::ALT | Qt::Key_Left, [this] { if (pages_->currentIndex() == songs || pages_->currentIndex() == lyrics) go(back_); });
+    shortcut(Qt::ALT | Qt::Key_Left, [this] { if (const int p = pages_->currentIndex(); p == songs || p == lyrics || p == duplicates) go(p == duplicates ? settings : back_); });
     shortcut(Qt::CTRL | Qt::Key_Q, [this] { close(); });
     qApp->installEventFilter(this);
 
@@ -555,8 +560,13 @@ QWidget* Window::make_settings() {
     auto* add = button(tr("Add folder…"), "secondary", Icon::plus, colour::text);
     auto* remove = button(tr("Remove"), "secondary");
     auto* rescan = button(tr("Scan again"), "secondary");
-    for (auto* b : {add, remove, rescan}) row->addWidget(b);
+    auto* twins = button(tr("Find duplicates…"), "secondary");
+    for (auto* b : {add, remove, rescan, twins}) row->addWidget(b);
     row->addStretch();
+    connect(twins, &QPushButton::clicked, this, [this] {
+        go(duplicates);
+        if (!duplicates_->searching()) duplicates_->search();
+    });
     v->addLayout(row);
     v->addWidget(label(tr("Removing a folder here deletes nothing. Likes, playlists and history come back when you add it again."), "dim"));
     connect(add, &QPushButton::clicked, this, &Window::choose_folder);

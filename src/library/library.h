@@ -43,6 +43,9 @@ public:
     std::unordered_map<TrackId, Features> features() const;        // only those of Features::kVersion
     std::vector<Track> unanalysed() const;
 
+    void set_fingerprint(TrackId id, const std::vector<std::uint32_t>& f);  // forgotten when the file changes
+    std::unordered_map<TrackId, std::vector<std::uint32_t>> fingerprints() const;
+
     void add_play(const Play& p);
     std::vector<Play> plays() const;                   // oldest first
     void set_liked(TrackId id, bool liked);

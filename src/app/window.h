@@ -13,6 +13,7 @@
 
 #include "app/controller.h"
 #include "app/covers.h"
+#include "app/duplicates.h"
 #include "app/eqpage.h"
 #include "app/lists.h"
 #include "app/lyricsview.h"
@@ -40,7 +41,7 @@ public:
     Window(const std::string& db, Player::Output output);
     ~Window() override;
 
-    enum Page { home, library, songs, queue, settings, lyrics, equaliser };
+    enum Page { home, library, songs, queue, settings, lyrics, equaliser, duplicates };
     void go(Page page);
     void open(const std::vector<std::string>& paths);  // files or folders given by the user
     void raise_window();
@@ -166,6 +167,7 @@ private:
     QListWidget* folder_list_ = nullptr;
     LyricsPage* lyrics_ = nullptr;
     EqPage* equaliser_ = nullptr;
+    DuplicatesPage* duplicates_ = nullptr;
 
     std::unique_ptr<Worker> worker_;  // last, so that it stops before everything it talks to
 };

@@ -17,6 +17,7 @@ QToolTip { color: #ece9e3; background: #2b3039; border: 1px solid #3a404b; paddi
 #songtitle { font-weight: 600; }
 #time { font-size: 9pt; color: #a6a8ad; }
 #lyrics { background: #121418; font-size: 20pt; font-weight: 600; }
+#card { background: #1a1d23; border-radius: 12px; }
 #welcome { background: #1a1d23; border-radius: 14px; }
 #toast { background: #ece9e3; color: #121418; border-radius: 10px; padding: 10px 18px; font-weight: 500; }
 

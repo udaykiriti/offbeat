@@ -48,6 +48,7 @@ constexpr const char* kMigrations[] = {
     CREATE INDEX plays_by_time ON plays(started_at);
     )",
     "CREATE TABLE playlist_images(playlist INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE, image BLOB NOT NULL);",
+    "CREATE TABLE fingerprints(track INTEGER PRIMARY KEY REFERENCES tracks(id), bits BLOB NOT NULL);",
 };
 constexpr int kSchema = std::size(kMigrations);
 
@@ -302,6 +303,7 @@ ScanResult Library::scan(const std::vector<std::string>& folders, const std::fun
                      "track_no=?10,disc_no=?11,year=?12,duration=?13 WHERE id=?1");
     Stmt moved(db_, "SELECT id FROM tracks WHERE hidden=1 AND size=? AND title=? AND artist=? AND album=? AND track_no=? LIMIT 2");
     Stmt forget(db_, "DELETE FROM analysis WHERE track=?");
+    Stmt forget_print(db_, "DELETE FROM fingerprints WHERE track=?");
     Stmt hide(db_, "UPDATE tracks SET hidden=1 WHERE id=?");
 
     // Tags are read outside the transaction, so that other threads can write meanwhile.
@@ -315,6 +317,7 @@ ScanResult Library::scan(const std::vector<std::string>& folders, const std::fun
                 update.run(row->id, Bytes{f.path}, f.size, f.mtime, k.title, k.artist, k.album, k.album_artist, k.genre, k.track_no,
                            k.disc_no, k.year, k.duration);
                 forget.run(row->id);
+                forget_print.run(row->id);
                 ++(row->hidden ? result.added : result.updated);
                 continue;
             }
@@ -409,6 +412,22 @@ std::vector<Track> Library::unanalysed() const {
     return read_tracks(Stmt(db_, "SELECT " TRACK_COLUMNS " FROM tracks t LEFT JOIN analysis a ON a.track=t.id "
                                  "WHERE hidden=0 AND (a.track IS NULL OR (a.error IS NULL AND a.version<>?)) ORDER BY t.id",
                             Features::kVersion));
+}
+
+void Library::set_fingerprint(TrackId id, const std::vector<std::uint32_t>& f) {
+    const Bytes bits{{reinterpret_cast<const char*>(f.data()), f.size() * sizeof f[0]}};
+    Stmt(db_, "INSERT OR REPLACE INTO fingerprints(track,bits) VALUES(?,?)", id, bits).step();
+}
+
+std::unordered_map<TrackId, std::vector<std::uint32_t>> Library::fingerprints() const {
+    std::unordered_map<TrackId, std::vector<std::uint32_t>> all;
+    for (Stmt s(db_, "SELECT track,bits FROM fingerprints"); s.step();) {
+        const std::string bits = s.text(1);
+        auto& f = all[s.integer(0)];
+        f.resize(bits.size() / sizeof f[0]);
+        std::memcpy(f.data(), bits.data(), f.size() * sizeof f[0]);
+    }
+    return all;
 }
 
 void Library::add_play(const Play& p) {

@@ -30,6 +30,7 @@ sound like, and from what you play, finish and skip. No account, no streaming, n
 - **Equaliser:** ten bands and presets, with one curve for speakers and one for headphones, switched when you plug them in
 - **Library:** songs, albums, artists, liked songs, instant search, playlists with M3U import and export
 - **Playlist images:** choose any picture under Edit playlist; offbeat keeps its own small copy
+- **Duplicate finder:** compares how songs sound, so it finds copies with other names, tags or formats, and marks the best one
 - **Desktop:** media keys and player controls through MPRIS, one window that opens files from your file manager
 
 Your music files are only ever read, never changed.
@@ -43,6 +44,8 @@ Your music files are only ever read, never changed.
 | Playlist with its own image | Equaliser |
 |---|---|
 | ![A playlist with its own image](docs/playlist.png) | ![The equaliser](docs/equaliser.png) |
+
+![Copies of the same song side by side](docs/duplicates.png)
 
 The songs, artists and lyrics in the pictures are made up.
 
@@ -103,6 +106,13 @@ your computer.
 
 Everything it learns is in one file, `~/.local/share/offbeat/offbeat.db`. Delete it to start afresh; your
 playlists, their images and your likes are in there too.
+
+## Finding duplicates
+
+Settings → Find duplicates. The first search listens to each song for about half a second; later ones only
+to what is new. It finds copies that were re-encoded, renamed, trimmed, cut short or made quieter, but not
+live versions or covers, which are other recordings. offbeat deletes nothing: "Show in folder" opens the file
+manager, and you decide.
 
 ## Tests
 

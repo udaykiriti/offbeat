@@ -8,6 +8,8 @@
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
+#include <random>
+#include <fstream>
 
 #include "app/app.h"
 #include "app/controller.h"
@@ -316,7 +318,7 @@ void test_window(const fs::path& dir) {
         assert(lib.features().size() == 6);
         auto* table = w.findChild<TrackTable*>("allsongs");
         wait_for([&] { return table->songs().rowCount() == 6; });
-        for (const auto page : {Window::library, Window::queue, Window::settings, Window::equaliser, Window::home}) {
+        for (const auto page : {Window::library, Window::queue, Window::settings, Window::equaliser, Window::duplicates, Window::home}) {
             w.go(page);
             assert(!w.grab().isNull());
         }
@@ -400,6 +402,58 @@ void test_equaliser() {
     assert(heard.back()[0] == 2.5F && heard.back()[5] == 3.5F);
 }
 
+void test_duplicates(const fs::path& dir) {
+    const auto copy = [](const char* path, double seconds, int kbps, bool lossless) {
+        Copy c;
+        c.track.path = path, c.seconds = seconds, c.kbps = kbps, c.lossless = lossless;
+        return c;
+    };
+    Copies order{copy("cut.flac", 100, 900, true), copy("b.mp3", 200, 128, false), copy("a.mp3", 199, 320, false), copy("c.flac", 198, 700, true)};
+    sort_copies(order);
+    assert(order[0].track.path == "c.flac" && order[1].track.path == "a.mp3" && order[2].track.path == "b.mp3" && order[3].track.path == "cut.flac");
+
+    const fs::path music = dir / "twins";
+    fs::create_directory(music);
+    const auto tune = [&](const char* name, unsigned seed, std::size_t from, float gain) {  // 20 s of random notes, less the first `from` samples
+        std::mt19937 rng(seed);
+        std::vector<float> x;
+        for (int note = 0; note < 80; ++note) {
+            const double low = 220 * std::pow(2, rng() % 36 / 12.0), high = 330 * std::pow(2, rng() % 24 / 12.0);
+            for (int i = 0; i < 5512; ++i)
+                x.push_back(static_cast<float>(0.2 * std::exp(-i / 4000.0) * (std::sin(6.2831853 * low * i / 22050) + std::sin(6.2831853 * high * i / 22050))) * gain);
+        }
+        const auto n = static_cast<std::uint32_t>((x.size() - from) * 4);
+        std::ofstream f(music / name, std::ios::binary);
+        const auto u4 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        f << "RIFF", u4(36 + n), f << "WAVEfmt ", u4(16), u4(0x00010003), u4(22050), u4(22050 * 4), u4(0x00200004), f << "data", u4(n);
+        f.write(reinterpret_cast<const char*>(x.data() + from), n);
+    };
+    tune("one.wav", 1, 0, 1), tune("other.wav", 2, 0, 1), tune("one again.wav", 1, 30000, 0.3F);
+    const std::string db = dir / "twins.db";
+    Library lib(db);
+    lib.scan({music});
+    DuplicatesPage page(db);
+    int groups = -1;
+    QObject::connect(&page, &DuplicatesPage::searched, [&](int n) { groups = n; });
+    page.search();
+    wait_for([&] { return groups >= 0; });
+    assert(groups == 1 && !page.searching() && lib.fingerprints().size() == 3);
+    const auto titles = page.findChildren<QLabel*>("songtitle");
+    assert(titles.size() == 2 && titles[0]->text().startsWith("one") && titles[1]->text().startsWith("one"));
+    page.search();
+    page.stop();  // at once
+    assert(!page.searching());
+    fs::remove(music / "one again.wav");  // gone, but the library has not been scanned since
+    groups = -1;
+    page.search();
+    wait_for([&] { return groups >= 0; });
+    assert(groups == 0);
+    tune("one.wav", 3, 0, 0.5F);  // a changed file is listened to again
+    fs::last_write_time(music / "one.wav", fs::file_time_type::clock::now() + std::chrono::hours(1));
+    lib.scan({music});
+    assert(lib.fingerprints().size() == 2);
+}
+
 // Without ffmpeg an opus file is skipped with a reason, and not given up for good.
 void test_without_ffmpeg(const fs::path& dir) {
     const fs::path music = dir / "opus";
@@ -449,6 +503,7 @@ int main(int argc, char** argv) {
     test_models(s);
     test_window(dir);
     test_equaliser();
+    test_duplicates(dir);
     test_without_ffmpeg(dir);
     test_failures(s);  // last: it damages a file
     fs::remove_all(dir);
