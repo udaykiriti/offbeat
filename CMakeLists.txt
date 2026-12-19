@@ -53,6 +53,13 @@ target_compile_definitions(offbeat_app PUBLIC OFFBEAT_VERSION="${PROJECT_VERSION
 add_executable(offbeat src/main.cpp)
 target_link_libraries(offbeat PRIVATE offbeat_app)
 
+# `cmake --install build --prefix ~/.local` for one user; the default is /usr/local
+include(GNUInstallDirs)
+install(TARGETS offbeat RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES packaging/offbeat.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES packaging/offbeat.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES packaging/io.github.udaykiriti.offbeat.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+
 enable_testing()
 foreach(part decode lyrics library analysis recommend player app)  # tests/<part>_test.cpp: plain asserts, no framework
   if(EXISTS ${CMAKE_SOURCE_DIR}/tests/${part}_test.cpp)

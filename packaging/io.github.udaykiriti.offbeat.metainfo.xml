@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.udaykiriti.offbeat</id>
+  <name>offbeat</name>
+  <summary>Play your own music, with mixes and radio made on your computer</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.udaykiriti">
+    <name>udaykiriti</name>
+  </developer>
+  <description>
+    <p>
+      offbeat is an offline music player. It listens to the songs you already have and finds the
+      ones that go together, without an account and without sending anything anywhere.
+    </p>
+    <ul>
+      <li>Daily mixes, songs to discover and old favourites, each with the reason for the pick</li>
+      <li>Radio from any song, and autoplay when the queue ends</li>
+      <li>Gapless playback, crossfade and even loudness</li>
+      <li>Lyrics that follow the song, from files next to it or from its tags</li>
+      <li>Playlists with M3U import and export, liked songs and instant search</li>
+      <li>MP3, FLAC, WAV and Ogg Vorbis, and many more formats when ffmpeg is installed</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">offbeat.desktop</launchable>
+  <provides>
+    <binary>offbeat</binary>
+  </provides>
+  <url type="homepage">https://github.com/udaykiriti/offbeat</url>
+  <url type="bugtracker">https://github.com/udaykiriti/offbeat/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Home: daily mixes, songs on repeat and songs to discover</caption>
+      <image>https://raw.githubusercontent.com/udaykiriti/offbeat/main/docs/screenshot.png</image>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Player</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

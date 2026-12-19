@@ -1,0 +1,398 @@
+#include <stdlib.h>
+
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QLineEdit>
+#include <QMimeData>
+#include <cassert>
+#include <cstdio>
+#include <filesystem>
+
+#include "app/app.h"
+#include "app/controller.h"
+#include "app/mpris.h"
+#include "app/window.h"
+#include "wav.h"
+
+namespace fs = std::filesystem;
+Q_GUI_EXPORT bool qt_sendShortcutOverrideEvent(QObject* o, ulong timestamp, int k, Qt::KeyboardModifiers mods, const QString& text = QString(),
+                                               bool autorep = false, ushort count = 1);  // what Qt Test uses
+using namespace offbeat;
+using Repeat = Controller::Repeat;
+using Ids = std::vector<TrackId>;
+
+namespace {
+
+// Eight songs of 4 seconds, ids 1 to 8, with a recommender that knows only their tags.
+std::shared_ptr<const Snapshot> songs(const fs::path& dir) {
+    auto s = std::make_shared<Snapshot>();
+    for (int i = 1; i <= 8; ++i) {
+        Track t;
+        t.id = i;
+        t.path = dir / (std::to_string(i) + ".wav");
+        t.title = "Song " + std::to_string(i);
+        t.artist = "Artist " + std::to_string(i % 3);
+        t.duration = 4;
+        write_wav(t.path, t.title, t.artist, "", 4, 200 + 50 * i);
+        s->index.emplace(t.id, s->tracks.size());
+        s->search.push_back({});
+        s->tracks.push_back(t);
+    }
+    s->recommender = std::make_shared<Recommender>(s->tracks, s->features, std::vector<Play>{}, std::unordered_set<TrackId>{}, 0);
+    return s;
+}
+
+struct Rig {
+    Catalog catalog;
+    Player player{Player::Output::none};
+    Controller c{player, catalog};
+    std::vector<Play> plays;
+    QStringList messages;
+
+    explicit Rig(std::shared_ptr<const Snapshot> s) {
+        catalog.set(std::move(s));
+        c.record = [this](const Play& p) { plays.push_back(p); };
+        c.clock = [] { return std::int64_t{1000}; };
+        QObject::connect(&c, &Controller::message, [this](const QString& m) { messages << m; });
+        c.set_autoplay(false);
+    }
+    void run(double seconds) {  // as fast as it goes, polled every 100 ms of music
+        std::vector<float> out(2 * 4800);
+        for (int i = 0; i < seconds * 10 - 0.5; ++i) {
+            player.render(out.data(), 4800);
+            c.poll();
+        }
+    }
+    Ids upcoming() const {
+        Ids ids;
+        for (auto i = static_cast<std::size_t>(c.index() + 1); i < c.queue().size(); ++i) ids.push_back(c.queue()[i].track);
+        return ids;
+    }
+};
+
+bool near(double a, double b, double by = 0.25) {
+    if (std::abs(a - b) <= by) return true;
+    std::printf("%f is not near %f\n", a, b);
+    return false;
+}
+
+void test_order(const std::shared_ptr<const Snapshot>& s) {
+    Rig r(s);
+    r.c.play({1, 2, 3, 4}, 1, false);
+    assert(r.c.current() == 2 && (r.upcoming() == Ids{3, 4}));
+    r.c.enqueue({5});
+    r.c.enqueue({6});
+    r.c.play_next({7});
+    assert((r.upcoming() == Ids{7, 5, 6, 3, 4}));
+    r.c.move(2, 5);  // 7 behind 3: indexes count from the start of the queue
+    assert((r.upcoming() == Ids{5, 6, 3, 7, 4}));
+    r.c.remove(3);
+    r.c.remove(0);  // what has been played stays
+    r.c.remove(99);
+    assert((r.upcoming() == Ids{5, 3, 7, 4}));
+    r.run(1);
+    r.c.next();
+    assert(r.c.current() == 5 && (r.upcoming() == Ids{3, 7, 4}));
+    r.c.previous();
+    assert(r.c.current() == 2);
+    r.c.jump(3);
+    assert(r.c.current() == 3);
+    r.c.clear_upcoming();
+    assert(r.upcoming().empty() && r.c.current() == 3);
+    r.c.play({}, 0, true);  // nothing happens
+    assert(r.c.current() == 3);
+}
+
+void test_records(const std::shared_ptr<const Snapshot>& s) {
+    Rig r(s);
+    r.c.play({1, 2, 3}, 0, false);
+    r.run(9);  // 1 and 2 to the end, 1 s of 3
+    assert(r.c.current() == 3 && r.plays.size() == 2);
+    assert(r.plays[0].track == 1 && r.plays[0].end == PlayEnd::finished && r.plays[0].chosen && r.plays[0].started_at == 1000);
+    assert(r.plays[1].track == 2 && !r.plays[1].chosen && near(r.plays[0].seconds, 4) && near(r.plays[1].seconds, 4));
+    r.c.previous();  // within 3 s: back to 2
+    assert(r.c.current() == 2 && r.plays.size() == 3 && r.plays[2].end == PlayEnd::skipped && near(r.plays[2].seconds, 1));
+    r.run(1);
+    r.c.toggle();
+    assert(!r.c.playing());
+    r.run(2);  // a pause is not heard
+    r.c.toggle();
+    assert(r.c.playing());
+    r.run(0.5);
+    r.c.seek(3);  // nor is what a seek jumps over
+    r.run(0.5);
+    assert(near(r.c.position(), 3.5));
+    r.c.quit();
+    assert(r.plays.size() == 4 && r.plays[3].end == PlayEnd::stopped && near(r.plays[3].seconds, 2));
+    r.c.quit();
+    assert(r.plays.size() == 4);
+
+    Rig end(s);  // the queue ends, and starts again on demand
+    end.c.play({1}, 0, true);
+    end.run(5);
+    assert(!end.c.playing() && !end.c.loaded() && end.plays.size() == 1 && end.plays[0].end == PlayEnd::finished);
+    end.c.toggle();
+    end.run(1);
+    assert(end.c.playing() && end.c.current() == 1);
+    end.c.next();  // past the end: stops
+    assert(!end.c.loaded() && end.plays.size() == 2 && end.plays[1].end == PlayEnd::skipped);
+    end.c.enqueue({4});  // and goes on when there is more
+    assert(end.c.current() == 4 && end.c.loaded());
+}
+
+void test_crossfade(const std::shared_ptr<const Snapshot>& base) {
+    auto s = std::make_shared<Snapshot>(*base);
+    Features f;
+    f.audible_from = 0.5;
+    f.audible_to = 3.5;
+    f.loudness = -16;
+    f.peak = 0.5;
+    s->features[1] = s->features[2] = f;
+    Rig r(s);
+    r.c.set_crossfade(1);
+    r.c.play({1, 2}, 0, true);
+    r.run(8);
+    assert(r.plays.size() == 2 && r.plays[0].end == PlayEnd::finished && r.plays[1].end == PlayEnd::finished);
+    assert(near(r.plays[0].seconds, 3.75, 0.5) && near(r.plays[1].seconds, 3.5, 0.3));  // the second fades in at 0.5 s
+}
+
+void test_repeat(const std::shared_ptr<const Snapshot>& s) {
+    Rig r(s);
+    r.c.set_repeat(Repeat::one);
+    r.c.play({1, 2}, 0, true);
+    r.run(9);
+    assert(r.c.current() == 1 && r.plays.size() == 2 && r.plays[1].track == 1);
+    r.c.next();  // the user still gets on
+    assert(r.c.current() == 2);
+    r.c.set_repeat(Repeat::all);
+    r.run(5);
+    assert(r.c.current() == 1 && r.c.index() == 0);
+    r.c.set_repeat(Repeat::off);
+    r.run(9);
+    assert(!r.c.loaded() && r.c.current() == 2);
+}
+
+void test_shuffle(const std::shared_ptr<const Snapshot>& s) {
+    Rig r(s);
+    const Ids all{1, 2, 3, 4, 5, 6, 7, 8};
+    r.c.set_shuffle(true);
+    r.c.play(all, 2, true);
+    Ids rest = r.upcoming();
+    assert(r.c.current() == 3 && rest.size() == 7);
+    std::sort(rest.begin(), rest.end());
+    assert((rest == Ids{1, 2, 4, 5, 6, 7, 8}));
+    r.c.set_shuffle(false);
+    assert(r.c.current() == 3 && (r.upcoming() == Ids{4, 5, 6, 7, 8}) && r.c.index() == 2);
+    r.c.play_next({1});
+    r.c.set_shuffle(true);
+    assert(r.upcoming()[0] == 1 && r.upcoming().size() == 6);
+    r.c.set_shuffle(false);
+    assert((r.upcoming() == Ids{1, 4, 5, 6, 7, 8}));
+    r.c.set_shuffle(true);
+    for (int i = 0; i < 20; ++i) {
+        r.c.play(all, -1, true);
+        assert(r.c.queue().size() == 8 && r.c.index() == 0);
+    }
+}
+
+void test_autoplay(const std::shared_ptr<const Snapshot>& s) {
+    Rig r(s);
+    r.c.set_autoplay(true);
+    r.c.play({1}, 0, true);
+    const Ids more = r.upcoming();
+    assert(!more.empty() && r.c.queue()[1].autoplay && std::find(more.begin(), more.end(), 1) == more.end());
+    r.run(5);
+    assert(r.c.index() == 1 && r.c.playing());
+    r.c.next();
+    assert(r.plays.size() == 2 && r.plays[0].chosen && !r.plays[1].chosen);
+    r.c.enqueue({1});  // in front of what autoplay found
+    assert(r.upcoming()[0] == 1);
+    r.c.set_autoplay(false);
+    assert((r.upcoming() == Ids{1}));
+    r.c.set_autoplay(true);
+    for (int i = 0; i < 40; ++i) r.c.next();
+    assert(r.c.loaded());  // it never ends, even in a small library
+
+    Rig radio(s);
+    radio.c.set_shuffle(true);
+    radio.c.radio(4);
+    assert(radio.c.current() == 4 && !radio.upcoming().empty() && radio.c.shuffle() && radio.c.queue()[0].chosen && !radio.c.queue()[1].chosen);
+}
+
+void test_failures(const std::shared_ptr<const Snapshot>& base) {
+    auto s = std::make_shared<Snapshot>(*base);
+    s->tracks[1].path = "/nonexistent/2.wav";
+    Rig r(s);
+    r.c.play({1, 2, 3}, 0, true);
+    r.run(5);
+    assert(r.c.current() == 3 && r.messages.size() == 1 && r.messages[0].contains("Song 2") && r.plays.size() == 1);
+    r.c.play({2, 1}, 0, true);
+    r.run(1);
+    assert(r.c.current() == 1 && r.c.playing());
+    r.c.set_repeat(Repeat::all);  // nothing playable must not spin for ever
+    r.c.play({2}, 0, true);
+    r.run(10);
+    assert(!r.c.loaded() && r.messages.size() < 60);
+
+    // The song ends long before the length that its header claims: finished, and on to the next.
+    fs::resize_file(s->tracks[4].path, 8000 * 2);
+    s->tracks[4].duration = 300;
+    Rig cut(s);
+    cut.c.play({5, 6}, 0, true);
+    cut.run(2.5);
+    assert(cut.c.current() == 6 && cut.plays.size() == 1 && cut.plays[0].end == PlayEnd::finished && cut.plays[0].seconds < 2.2);
+}
+
+void test_gain() {
+    Features f;
+    f.loudness = -16;
+    f.peak = 0.9f;
+    assert(Controller::gain(nullptr) == 1 && near(Controller::gain(&f), 1, 0.001));
+    f.loudness = -10;
+    assert(near(Controller::gain(&f), 0.501, 0.001));
+    f.loudness = -22;  // wants 2, the peak allows 1.11
+    assert(near(Controller::gain(&f), 1 / 0.9, 0.001));
+    f.peak = 0.1f;
+    assert(near(Controller::gain(&f), 1.995, 0.001));
+    f.loudness = -70;  // silence: not more than 12 dB
+    f.peak = 0;
+    assert(near(Controller::gain(&f), 3.981, 0.001));
+}
+
+void test_models(const std::shared_ptr<const Snapshot>& s) {
+    assert((moved_order(5, {1, 3}, 5) == std::vector{0, 2, 4, 1, 3}));
+    assert((moved_order(5, {1, 3}, 0) == std::vector{1, 3, 0, 2, 4}));
+    assert((moved_order(5, {1, 3}, 2) == std::vector{0, 1, 3, 2, 4}));
+    Catalog catalog;
+    catalog.set(s);
+    Covers covers;
+    Shared shared{catalog, covers, {2}, 0, false};
+    TrackModel m(shared, nullptr);
+    m.movable = true;
+    m.set({1, 2, 999});
+    assert(m.index(1, 0).data() == "Song 2" && m.index(1, TrackModel::time).data() == "0:04" && !m.index(2, 0).data().isValid());
+    std::vector<int> rows;
+    int before = -1;
+    QObject::connect(&m, &TrackModel::move_requested, [&](const std::vector<int>& r, int b) { rows = r; before = b; });
+    const std::unique_ptr<QMimeData> data(m.mimeData({m.index(1, 0), m.index(1, 1)}));
+    assert(!m.dropMimeData(data.get(), Qt::MoveAction, -1, -1, {}) && rows == std::vector{1} && before == 3);
+
+    assert(fold("Éxposé ÀB") == "expose ab" && minutes(3 * 60 + 7) == "3:07" && minutes(3725) == "1:02:05");
+    assert(fold(QString::fromUtf8("పాట")) == QString::fromUtf8("పాట"));  // vowel signs are no accents
+    const std::string odd = "/a b/caf\xE9%.mp3";
+    assert(from_uri(to_uri(odd)) == odd && from_uri("http://x/y").empty());
+    assert(generated_cover("A", 64) == generated_cover("A", 64) && generated_cover("A", 64) != generated_cover("B", 64));
+}
+
+template <class F>
+void wait_for(F done) {
+    QElapsedTimer t;
+    t.start();
+    while (!done()) {
+        assert(t.elapsed() < 30000);
+        QApplication::processEvents(QEventLoop::WaitForMoreEvents);
+    }
+}
+
+void press(QWidget* w, Qt::Key key) {  // as from the keyboard, shortcuts included
+    w->activateWindow();
+    wait_for([&] { return w->isActiveWindow(); });
+    qt_sendShortcutOverrideEvent(w, 0, key, {}, QString(QChar(static_cast<char16_t>(key))).toLower());
+}
+
+void test_window(const fs::path& dir) {
+    const fs::path music = dir / "window";
+    fs::create_directory(music);
+    for (int i = 0; i < 6; ++i) write_wav(music / (std::to_string(i) + ".wav"), i ? "Title " + std::to_string(i) : "Ünique", "Band", "Album", 3, 300 + 40 * i);
+    std::ofstream(music / "2.lrc") << "[00:00.50]First made-up line\n[00:01.20]Second made-up line\n";
+    const std::string db = dir / "window.db";
+    Library lib(db);
+    lib.set_setting("folders", music);
+    {
+        Window w(db, Player::Output::none);
+        w.show();
+        wait_for([&] { return lib.tracks().size() == 6 && lib.unanalysed().empty(); });
+        assert(lib.features().size() == 6);
+        auto* table = w.findChild<TrackTable*>("allsongs");
+        wait_for([&] { return table->songs().rowCount() == 6; });
+        for (const auto page : {Window::library, Window::queue, Window::settings, Window::home}) {
+            w.go(page);
+            assert(!w.grab().isNull());
+        }
+        auto* search = w.findChild<QLineEdit*>();
+        search->setText("uni band");
+        assert(table->songs().rowCount() == 1);
+        search->setText("nothing like it");
+        assert(table->songs().rowCount() == 0);
+        search->clear();
+        w.open({(music / "2.wav").string(), (dir / "1.wav").string(), "/nonexistent.mp3"});  // one known, one guest, one missing
+        assert(w.controller().queue().size() >= 2 && w.controller().current() > 0 && w.controller().queue()[1].track < 0);
+        // lyrics follow the song, and the key opens and closes the page
+        w.controller().play({w.controller().current()}, 0, true);
+        press(&w, Qt::Key_L);
+        auto* text = w.findChild<LyricsText*>();
+        wait_for([&] { return text->isVisible(); });
+        assert(text->line() == -1);
+        w.controller().seek(1.5);
+        wait_for([&] { return text->line() == 1; });
+        text->follow(0.6);
+        assert(text->line() == 0);
+        press(&w, Qt::Key_L);
+        assert(!text->isVisible());
+    }  // closes while a song is loaded
+    Window again(db, Player::Output::none);  // and at once while it is still starting
+}
+
+// Without ffmpeg an opus file is skipped with a reason, and not given up for good.
+void test_without_ffmpeg(const fs::path& dir) {
+    const fs::path music = dir / "opus";
+    fs::create_directory(music);
+    if (std::system(("ffmpeg -v error -f lavfi -i sine=440:duration=2 -c:a libopus '" + (music / "a.opus").string() + "'").c_str()) != 0) {
+        std::puts("SKIPPED: playing without ffmpeg, because there is no ffmpeg to make the file");
+        return;
+    }
+    const QByteArray path = qgetenv("PATH");
+    qputenv("PATH", "/nonexistent");
+    const std::string db = dir / "opus.db";
+    Library lib(db);
+    {
+        Worker worker(db);
+        bool done = false;
+        QObject::connect(&worker, &Worker::analysing, qApp, [&](int n, int total) { done = n == total; });
+        worker.scan({music});
+        wait_for([&] { return done; });
+    }
+    assert(lib.unanalysed().size() == 1 && lib.features().empty());
+    auto s = std::make_shared<Snapshot>();
+    s->tracks = lib.tracks();
+    s->index.emplace(s->tracks[0].id, 0);
+    Rig r(s);
+    r.c.play({s->tracks[0].id}, 0, true);
+    r.run(1);
+    assert(!r.c.loaded() && r.plays.empty() && r.messages.size() == 1 && r.messages[0].contains("needs ffmpeg, which is not installed"));
+    qputenv("PATH", path);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+    set_style();
+    char name[] = "/tmp/offbeat-app-XXXXXX";
+    const fs::path dir = mkdtemp(name);
+    const auto s = songs(dir);
+    test_order(s);
+    test_records(s);
+    test_crossfade(s);
+    test_repeat(s);
+    test_shuffle(s);
+    test_autoplay(s);
+    test_gain();
+    test_models(s);
+    test_window(dir);
+    test_without_ffmpeg(dir);
+    test_failures(s);  // last: it damages a file
+    fs::remove_all(dir);
+    std::puts("app ok");
+}

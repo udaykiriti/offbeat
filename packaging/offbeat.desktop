@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=offbeat
+GenericName=Music Player
+Comment=Play your own music, with mixes and radio made on your computer
+Exec=offbeat %F
+Icon=offbeat
+Terminal=false
+Categories=AudioVideo;Audio;Player;Qt;
+MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/vnd.wave;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/x-opus+ogg;audio/mp4;audio/x-m4a;audio/x-m4b;audio/x-ms-wma;audio/x-ape;audio/x-wavpack;audio/aiff;audio/x-aiff;audio/x-musepack;audio/x-tta;audio/x-dsf;
+Keywords=music;player;audio;song;playlist;radio;mix;offline;lyrics;
+StartupNotify=true
+StartupWMClass=offbeat

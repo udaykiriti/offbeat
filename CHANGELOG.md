@@ -22,3 +22,9 @@ about 0.6 s per song. Recommendations from sound and listening history: similar 
 mixes, on repeat, rediscover, discover and smart shuffle, each pick with its reason. Player: gapless
 joins, equal-power crossfade, seeking without clicks, and a callback that never locks or reads files.
 Fixed: mono files read through ffmpeg were 3 dB too quiet. Tests: `analysis`, `recommend`, `player`.
+
+## 5. Library, window, lyrics view, desktop integration
+Library: scans folders, reads tags and covers, keeps playlists, likes and listening history in one SQLite
+file, imports and exports M3U. Window: home, library, queue, liked songs, playlists, settings, and lyrics
+that follow the song. Media keys and controls through MPRIS, one running copy that opens files, desktop
+entry, icon and `cmake --install`. README with screenshots. Tests: `library`, `app`.
