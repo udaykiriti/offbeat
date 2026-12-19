@@ -28,3 +28,8 @@ Library: scans folders, reads tags and covers, keeps playlists, likes and listen
 file, imports and exports M3U. Window: home, library, queue, liked songs, playlists, settings, and lyrics
 that follow the song. Media keys and controls through MPRIS, one running copy that opens files, desktop
 entry, icon and `cmake --install`. README with screenshots. Tests: `library`, `app`.
+
+## 6. Playlist images
+Edit playlist, or a right-click on one in the sidebar, has "Choose image…" and "Remove image". The picture
+is cut to a square and kept in the library file, so the original may move or go. Without one, a playlist
+shows the covers of its songs as before. Tests: in `library` and `app`.

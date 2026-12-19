@@ -216,6 +216,27 @@ QImage generated_cover(const QString& name, int size) {
     return image;
 }
 
+QImage square_picture(const QString& file, QString* error) {
+    constexpr int kSide = 400;
+    QImageReader reader(file);
+    reader.setAutoTransform(true);  // photos taken sideways
+    reader.setDecideFormatFromContent(true);
+    if (const QSize s = reader.size(); std::min(s.width(), s.height()) > kSide)  // saves decoding all of a large photo
+        reader.setScaledSize(s.scaled(kSide, kSide, Qt::KeepAspectRatioByExpanding));
+    QImage image = reader.read();
+    if (image.isNull()) {
+        *error = reader.errorString();
+        return {};
+    }
+    const int side = std::min(image.width(), image.height());
+    image = image.copy((image.width() - side) / 2, (image.height() - side) / 2, side, side);
+    if (side > kSide) image = image.scaled(kSide, kSide, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QImage out(image.size(), QImage::Format_RGB32);
+    out.fill(colour::panel);  // behind transparent pictures
+    QPainter(&out).drawImage(0, 0, image);
+    return out;
+}
+
 Covers::Covers() {
     pool_.setMaxThreadCount(2);
     pool_.setThreadPriority(QThread::LowPriority);

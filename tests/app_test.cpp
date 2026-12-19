@@ -339,6 +339,24 @@ void test_window(const fs::path& dir) {
         assert(text->line() == 0);
         press(&w, Qt::Key_L);
         assert(!text->isVisible());
+        // a playlist image: a wide picture is cut to its middle, kept without the file, and can be removed
+        const auto list = lib.create_playlist("Pictured");
+        QImage wide(1200, 500, QImage::Format_RGB32);
+        wide.fill(Qt::red);
+        for (int y = 0; y < 500; ++y)
+            for (int x = 350; x < 850; ++x) wide.setPixelColor(x, y, Qt::blue);
+        const fs::path picture = dir / "wide.png";
+        assert(wide.save(QString::fromStdString(picture)));
+        w.set_playlist_image(list, QString::fromStdString(picture));
+        fs::remove(picture);
+        const std::string kept = lib.playlist_image(list);
+        const QImage square = QImage::fromData(reinterpret_cast<const uchar*>(kept.data()), static_cast<int>(kept.size()));
+        assert(square.size() == QSize(400, 400) && square.pixelColor(10, 200).blue() > 200 && square.pixelColor(390, 200).blue() > 200);
+        w.set_playlist_image(list, QString::fromStdString(music / "2.lrc"));  // no picture: the old one stays
+        w.set_playlist_image(list, "/nonexistent.png");
+        assert(lib.playlist_image(list) == kept);
+        w.set_playlist_image(list, {});
+        assert(lib.playlist_image(list).empty());
     }  // closes while a song is loaded
     Window again(db, Player::Output::none);  // and at once while it is still starting
 }

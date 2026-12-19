@@ -26,6 +26,9 @@ QIcon app_icon();
 // A quiet pattern that is always the same for one name.
 QImage generated_cover(const QString& name, int size);
 
+// A picture of any size as a square of at most 400 pixels, cut around its middle. Null with a reason if unreadable.
+QImage square_picture(const QString& file, QString* error);
+
 class Covers : public QObject {
     Q_OBJECT
 public:

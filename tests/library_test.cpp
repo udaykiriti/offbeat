@@ -199,7 +199,15 @@ void test_playlists(const fs::path& dir) {
 
     lib.rename_playlist(q, "it's; DROP TABLE tracks");
     assert(lib.playlists()[0].name == "it's; DROP TABLE tracks");
+    const std::string image("\xff\0picture", 9);
+    lib.set_playlist_image(q, "older");
+    lib.set_playlist_image(q, image);
+    assert(lib.playlist_image(q) == image && lib.playlist_image(p).empty());
+    lib.set_playlist_image(p, image);
+    lib.set_playlist_image(p, "");
+    assert(lib.playlist_image(p).empty());
     lib.delete_playlist(q);
+    assert(lib.playlist_image(q).empty());
     assert(lib.playlists().size() == 1 && lib.tracks().size() == 5);
 }
 

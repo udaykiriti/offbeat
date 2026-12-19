@@ -2,10 +2,12 @@
 
 #include <QApplication>
 #include <QBoxLayout>
+#include <QBuffer>
 #include <QCloseEvent>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
@@ -261,6 +263,7 @@ QWidget* Window::make_sidebar() {
     playlist_list_ = new QListWidget;
     playlist_list_->setObjectName("playlists");
     playlist_list_->setFrameShape(QFrame::NoFrame);
+    playlist_list_->setIconSize({28, 28});
     playlist_list_->setAccessibleName(tr("Playlists"));
     playlist_list_->setContextMenuPolicy(Qt::CustomContextMenu);
     playlist_list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -806,7 +809,11 @@ void Window::fill_songs() {
     cover.setDevicePixelRatio(dpr);
     cover.fill(Qt::transparent);
     QPainter p(&cover);
-    Covers::draw(&p, QRectF(0, 0, 172, 172), art.empty() ? QPixmap::fromImage(generated_cover(title, px)) : covers_.collage(art, px),
+    const auto own = view_.kind == View::playlist ? playlist_images_.find(view_.id) : playlist_images_.end();
+    const bool has_own = own != playlist_images_.end() && !own->second.isNull();
+    Covers::draw(&p, QRectF(0, 0, 172, 172),
+                 has_own ? QPixmap::fromImage(own->second.scaled(px, px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation))
+                 : art.empty() ? QPixmap::fromImage(generated_cover(title, px)) : covers_.collage(art, px),
                  view_.kind == View::artist ? 86 : 10);
     p.end();
     head_cover_->setPixmap(cover);
@@ -835,6 +842,29 @@ void Window::fill_playlists() {
     for (const Playlist& p : playlists_) {
         auto* item = new QListWidgetItem(qs(p.name).simplified(), playlist_list_);
         item->setData(Qt::UserRole, static_cast<qlonglong>(p.id));
+        auto found = playlist_images_.find(p.id);
+        if (found == playlist_images_.end()) {
+            const std::string bytes = lib_.playlist_image(p.id);
+            found = playlist_images_.emplace(p.id, QImage::fromData(reinterpret_cast<const uchar*>(bytes.data()), static_cast<int>(bytes.size()))).first;
+        }
+        const qreal dpr = devicePixelRatioF();
+        QPixmap small(qRound(28 * dpr), qRound(28 * dpr));
+        small.setDevicePixelRatio(dpr);
+        small.fill(Qt::transparent);
+        QPainter painter(&small);
+        if (const QImage& image = found->second; !image.isNull()) {
+            Covers::draw(&painter, QRectF(0, 0, 28, 28), QPixmap::fromImage(image.scaled(small.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)), 5);
+        } else {
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(colour::line);
+            painter.drawRoundedRect(QRectF(0, 0, 28, 28), 5, 5);
+            painter.drawPixmap(6, 6, icon_pixmap(Icon::playlist, 16, colour::dim, dpr));
+        }
+        painter.end();
+        QIcon both(small);
+        both.addPixmap(small, QIcon::Selected);  // Qt would tint it
+        item->setIcon(both);
         if (view_.kind == View::playlist && view_.id == p.id && pages_->currentIndex() == songs) playlist_list_->setCurrentItem(item);
     }
 }
@@ -1009,10 +1039,38 @@ void Window::add_to_playlist(std::int64_t id, const std::vector<TrackId>& tracks
 void Window::playlist_menu(std::int64_t id, const QPoint& at) {
     QMenu menu;
     menu.addAction(tr("Rename…"), this, [&] { rename_playlist(id); });
+    menu.addAction(tr("Choose image…"), this, [&] { choose_playlist_image(id); });
+    if (const auto i = playlist_images_.find(id); i != playlist_images_.end() && !i->second.isNull())
+        menu.addAction(tr("Remove image"), this, [&] { set_playlist_image(id, {}); });
     menu.addAction(tr("Export as M3U…"), this, [&] { export_playlist(id); });
     menu.addSeparator();
     menu.addAction(tr("Delete…"), this, [&] { delete_playlist(id); });
     menu.exec(at);
+}
+
+void Window::choose_playlist_image(std::int64_t id) {
+    QStringList kinds;
+    for (const QByteArray& f : QImageReader::supportedImageFormats()) kinds << "*." + QString::fromLatin1(f);
+    const QString file = QFileDialog::getOpenFileName(this, tr("Choose an image for the playlist"),
+                                                      QStandardPaths::writableLocation(QStandardPaths::PicturesLocation), tr("Images (%1)").arg(kinds.join(' ')));
+    if (!file.isEmpty()) set_playlist_image(id, file);
+}
+
+// The library keeps its own small copy, so the file may go away later.
+void Window::set_playlist_image(std::int64_t id, const QString& file) {
+    QByteArray bytes;
+    if (!file.isEmpty()) {
+        QString why;
+        const QImage image = square_picture(file, &why);
+        QBuffer buffer(&bytes);
+        if (image.isNull() || !image.save(&buffer, "JPG", 90)) return toast(tr("This image cannot be used: %1").arg(why));
+    }
+    guarded([&] {
+        lib_.set_playlist_image(id, bytes.toStdString());
+        playlist_images_.erase(id);
+        fill_playlists();
+    });
+    fill_songs();
 }
 
 void Window::rename_playlist(std::int64_t id) {

@@ -9,6 +9,7 @@
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QTimer>
+#include <map>
 
 #include "app/controller.h"
 #include "app/covers.h"
@@ -43,6 +44,7 @@ public:
     void open(const std::vector<std::string>& paths);  // files or folders given by the user
     void raise_window();
     void play_anything();
+    void set_playlist_image(std::int64_t id, const QString& file);  // empty: back to the covers of its songs
     void set_volume(int percent) { bar_->set_volume(percent); }
     int volume() const { return bar_->volume(); }
     Controller& controller() { return controller_; }
@@ -105,6 +107,7 @@ private:
     void new_playlist(const std::vector<TrackId>& tracks);
     void add_to_playlist(std::int64_t id, const std::vector<TrackId>& tracks);
     void playlist_menu(std::int64_t id, const QPoint& at);
+    void choose_playlist_image(std::int64_t id);
     void rename_playlist(std::int64_t id);
     void delete_playlist(std::int64_t id);
     void import_playlist();
@@ -125,6 +128,7 @@ private:
     Player player_;
     Controller controller_;
     std::vector<Playlist> playlists_;
+    std::map<std::int64_t, QImage> playlist_images_;  // read once; null for a playlist without one
     std::vector<Group> albums_, artists_;
     View view_;
     Page back_ = home;

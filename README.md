@@ -14,6 +14,7 @@ sound like, and from what you play, finish and skip. No account, no streaming, n
 - **Lyrics:** follow the song line by line, and a click on a line jumps there
 - **Playback:** gapless, or with a crossfade of up to 12 seconds, at an even loudness
 - **Library:** songs, albums, artists, liked songs, instant search, playlists with M3U import and export
+- **Playlist images:** choose any picture under Edit playlist; offbeat keeps its own small copy
 - **Desktop:** media keys and player controls through MPRIS, one window that opens files from your file manager
 
 Your music files are only ever read, never changed.
@@ -23,6 +24,8 @@ Your music files are only ever read, never changed.
 | ![Album covers in the library](docs/library.png) | ![The songs that play next](docs/queue.png) |
 
 ![Lyrics that follow the song](docs/lyrics.png)
+
+![A playlist with its own image](docs/playlist.png)
 
 The songs, artists and lyrics in the pictures are made up.
 
@@ -80,7 +83,7 @@ Streaming services also compare you with millions of other listeners. offbeat ca
 your computer.
 
 Everything it learns is in one file, `~/.local/share/offbeat/offbeat.db`. Delete it to start afresh; your
-playlists and likes are in there too.
+playlists, their images and your likes are in there too.
 
 ## Tests
 

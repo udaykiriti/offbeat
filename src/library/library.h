@@ -53,6 +53,8 @@ public:
     void rename_playlist(std::int64_t id, const std::string& name);
     void delete_playlist(std::int64_t id);
     void set_playlist_tracks(std::int64_t id, const std::vector<TrackId>& tracks);  // keeps hidden tracks at the end
+    void set_playlist_image(std::int64_t id, const std::string& file_bytes);        // an encoded picture; empty removes it
+    std::string playlist_image(std::int64_t id) const;                              // empty if none
     int import_m3u(const std::string& file, std::int64_t playlist);  // returns entries not found in the library
     void export_m3u(const std::string& file, std::int64_t playlist) const;
 

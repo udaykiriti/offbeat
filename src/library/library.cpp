@@ -47,6 +47,7 @@ constexpr const char* kMigrations[] = {
     CREATE INDEX tracks_by_size ON tracks(size);
     CREATE INDEX plays_by_time ON plays(started_at);
     )",
+    "CREATE TABLE playlist_images(playlist INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE, image BLOB NOT NULL);",
 };
 constexpr int kSchema = std::size(kMigrations);
 
@@ -465,6 +466,16 @@ void Library::set_playlist_tracks(std::int64_t id, const std::vector<TrackId>& t
     Stmt insert(db_, "INSERT INTO playlist_tracks(playlist,pos,track) VALUES(?,?,?)");
     for (std::size_t i = 0; i < all.size(); ++i) insert.run(id, i, all[i]);
     t.commit();
+}
+
+void Library::set_playlist_image(std::int64_t id, const std::string& file_bytes) {
+    if (file_bytes.empty()) Stmt(db_, "DELETE FROM playlist_images WHERE playlist=?", id).step();
+    else Stmt(db_, "INSERT OR REPLACE INTO playlist_images(playlist,image) VALUES(?,?)", id, Bytes{file_bytes}).step();
+}
+
+std::string Library::playlist_image(std::int64_t id) const {
+    Stmt s(db_, "SELECT image FROM playlist_images WHERE playlist=?", id);
+    return s.step() ? s.text(0) : std::string();
 }
 
 int Library::import_m3u(const std::string& file, std::int64_t playlist) {
