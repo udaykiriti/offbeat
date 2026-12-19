@@ -36,14 +36,17 @@ function(offbeat_part name)
   target_link_libraries(offbeat_${name} PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m ${ARGN})
 endfunction()
 offbeat_part(library sqlite3)
-target_link_libraries(offbeat_library PRIVATE tag)
-target_include_directories(offbeat_library SYSTEM PRIVATE ${taglib_SOURCE_DIR}/taglib ${taglib_SOURCE_DIR}/taglib/toolkit
-  ${taglib_SOURCE_DIR}/taglib/mpeg/id3v2 ${taglib_SOURCE_DIR}/taglib/mp4 ${taglib_BINARY_DIR})
+offbeat_part(lyrics)
+foreach(part library lyrics)
+  target_link_libraries(offbeat_${part} PRIVATE tag)
+  target_include_directories(offbeat_${part} SYSTEM PRIVATE ${taglib_SOURCE_DIR}/taglib ${taglib_SOURCE_DIR}/taglib/toolkit
+    ${taglib_SOURCE_DIR}/taglib/mpeg/id3v2 ${taglib_SOURCE_DIR}/taglib/mp4 ${taglib_BINARY_DIR})
+endforeach()
 offbeat_part(decode)
 offbeat_part(analysis offbeat_decode)
 offbeat_part(recommend)
 offbeat_part(player offbeat_decode)
-offbeat_part(app offbeat_library offbeat_analysis offbeat_recommend offbeat_player Qt6::Widgets Qt6::DBus)
+offbeat_part(app offbeat_library offbeat_lyrics offbeat_analysis offbeat_recommend offbeat_player Qt6::Widgets Qt6::DBus)
 set_target_properties(offbeat_app PROPERTIES AUTOMOC ON AUTORCC ON)
 target_compile_definitions(offbeat_app PUBLIC OFFBEAT_VERSION="${PROJECT_VERSION}")
 
@@ -51,7 +54,7 @@ add_executable(offbeat src/main.cpp)
 target_link_libraries(offbeat PRIVATE offbeat_app)
 
 enable_testing()
-foreach(part decode library analysis recommend player app)  # tests/<part>_test.cpp: plain asserts, no framework
+foreach(part decode lyrics library analysis recommend player app)  # tests/<part>_test.cpp: plain asserts, no framework
   if(EXISTS ${CMAKE_SOURCE_DIR}/tests/${part}_test.cpp)
     add_executable(${part}_test tests/${part}_test.cpp)
     target_compile_options(${part}_test PRIVATE -Wall -Wextra -UNDEBUG)
