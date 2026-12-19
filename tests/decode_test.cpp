@@ -60,6 +60,7 @@ int main() {
             assert(d.seek(2));
             const auto b = rest(d);
             assert(std::abs(static_cast<double>(b.size()) / 2 / 48000 - 1) < 0.1);
+            assert(std::abs(*std::max_element(b.begin() + 9600, b.end() - 9600) - 0.5f) < 0.1f);  // mono on two speakers: no quieter
             int crossings = 0;  // of the left channel over half a second
             for (std::size_t i = 4800; i < 4800 + 24000; ++i) crossings += (b[2 * i] < 0) != (b[2 * i + 2] < 0);
             assert(std::abs(crossings - 880) < 6);

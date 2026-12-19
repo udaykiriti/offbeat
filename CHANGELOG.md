@@ -15,3 +15,10 @@ files the built-in readers refuse. ffmpeg may only open local files. Test: `deco
 Reads lyrics from a `Song.lrc` or `Song.txt` file next to the song, or from its tags. Timed lyrics (LRC,
 also with word times and offsets) know the line being sung. UTF-8, UTF-16 and Latin-1. Nothing is
 downloaded. Test: `lyrics`.
+
+## 4. Analysis, recommendations, player
+Analysis: loudness (BS.1770), tempo, key, energy, brightness and timbre, measured from the samples in
+about 0.6 s per song. Recommendations from sound and listening history: similar songs, radio, daily
+mixes, on repeat, rediscover, discover and smart shuffle, each pick with its reason. Player: gapless
+joins, equal-power crossfade, seeking without clicks, and a callback that never locks or reads files.
+Fixed: mono files read through ffmpeg were 3 dB too quiet. Tests: `analysis`, `recommend`, `player`.

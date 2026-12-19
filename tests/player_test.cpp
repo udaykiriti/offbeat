@@ -1,0 +1,437 @@
+// All through Output::none and render(): no sound card is opened.
+#include "player/player.h"
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <numbers>
+#include <random>
+#include <thread>
+
+#include "decode/decode.h"
+
+using namespace offbeat;
+
+namespace {
+
+constexpr int kRate = Player::kRate;
+std::filesystem::path dir;
+
+using Wave = std::function<std::pair<float, float>(int)>;  // left and right of frame i
+
+// `promised`: frames the header claims, when the file is to look cut off.
+std::string wav(const char* name, int frames, const Wave& wave, int rate = kRate, int promised = 0) {
+    const std::string path = dir / name;
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    assert(f);
+    const auto u4 = [&](std::uint32_t v) { std::fwrite(&v, 4, 1, f); };
+    const auto u2 = [&](std::uint16_t v) { std::fwrite(&v, 2, 1, f); };
+    const auto bytes = static_cast<std::uint32_t>((promised ? promised : frames) * 8);
+    std::fwrite("RIFF", 1, 4, f);
+    u4(36 + bytes);
+    std::fwrite("WAVEfmt ", 1, 8, f);
+    u4(16), u2(3), u2(2), u4(static_cast<std::uint32_t>(rate)), u4(static_cast<std::uint32_t>(rate * 8)), u2(8), u2(32);
+    std::fwrite("data", 1, 4, f);
+    u4(bytes);
+    for (int i = 0; i < frames; ++i) {
+        const auto [l, r] = wave(i);
+        const float x[2] = {l, r};
+        std::fwrite(x, 4, 2, f);
+    }
+    std::fclose(f);
+    return path;
+}
+
+// Silent MPEG-1 layer III frames behind a Xing header that claims many more of them.
+std::string mp3(const char* name, int frames, std::uint32_t promised) {
+    const std::string path = dir / name;
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    assert(f);
+    unsigned char frame[417] = {0xFF, 0xFB, 0x90, 0x00};
+    unsigned char head[417] = {0xFF, 0xFB, 0x90, 0x00};
+    const unsigned char xing[12] = {'X', 'i', 'n', 'g', 0, 0, 0, 1, static_cast<unsigned char>(promised >> 24),
+                                    static_cast<unsigned char>(promised >> 16), static_cast<unsigned char>(promised >> 8),
+                                    static_cast<unsigned char>(promised)};
+    std::memcpy(head + 36, xing, sizeof xing);
+    std::fwrite(head, 1, sizeof head, f);
+    for (int i = 0; i < frames; ++i) std::fwrite(frame, 1, sizeof frame, f);
+    std::fclose(f);
+    return path;
+}
+
+Wave sine(double hz, double amp, int rate = kRate, int offset = 0) {
+    return [=](int i) {
+        const auto v = static_cast<float>(amp * std::sin(2 * std::numbers::pi * hz * (i + offset) / rate));
+        return std::pair{v, v};
+    };
+}
+Wave flat(float l, float r) {
+    return [=](int) { return std::pair{l, r}; };
+}
+
+std::vector<float> pull(Player& p, double seconds) {
+    const auto n = static_cast<std::size_t>(std::lround(seconds * kRate));
+    std::vector<float> x(2 * n);
+    p.render(x.data(), n);
+    for (float v : x) assert(std::isfinite(v) && std::abs(v) <= 1);
+    return x;
+}
+
+std::string log(Player& p) {  // "s1 f1 s2 ..."
+    std::string s;
+    for (const auto& e : p.poll()) {
+        if (!s.empty()) s += ' ';
+        s += "sfxd"[e.kind] + std::to_string(e.token);
+        if (e.kind == PlayerEvent::failed) assert(!e.message.empty());
+    }
+    return s;
+}
+
+float biggest_step(const std::vector<float>& x, float before = 0) {
+    float top = std::abs(x[0] - before);
+    for (std::size_t i = 2; i < x.size(); ++i) top = std::max(top, std::abs(x[i] - x[i - 2]));
+    return top;
+}
+
+bool near(double a, double b, double tolerance) { return std::abs(a - b) <= tolerance; }
+
+void gapless() {
+    for (const int rate : {48000, 44100, 22050, 96000}) {
+        const int cut = rate / 2;
+        const auto a = wav("a.wav", cut, sine(441.3, 0.5, rate), rate), b = wav("b.wav", cut, sine(441.3, 0.5, rate, cut), rate);
+        Player p(Player::Output::none);
+        p.play({1, a});
+        p.set_next({2, b});
+        const auto x = pull(p, 1.2);
+        double worst = 0;
+        for (int i = 0; i < kRate; ++i)
+            worst = std::max(worst, std::abs(x[static_cast<std::size_t>(2 * i)] - 0.5 * std::sin(2 * std::numbers::pi * 441.3 * i / kRate)));
+        std::printf("gapless at %d Hz: largest error %.6f\n", rate, worst);
+        assert(worst < (rate == kRate ? 1e-6 : 0.004));
+        for (std::size_t i = 2 * kRate; i < x.size(); ++i) assert(x[i] == 0);
+        assert(log(p) == "s1 f1 s2 f2");
+        assert(p.current() == 0 && !p.playing() && p.position() == 0);
+    }
+}
+
+// One song only on the left, one only on the right: the sum of the squares is the power.
+void crossfade() {
+    const auto a = wav("l.wav", 4 * kRate, flat(0.5F, 0)), b = wav("r.wav", 4 * kRate, flat(0, 0.5F));
+    Player p(Player::Output::none);
+    p.set_crossfade(1);
+    p.play({1, a, 1, 0, 3.5});
+    p.set_next({2, b, 1, 0.5, 0});
+    const auto x = pull(p, 6);
+    for (std::size_t i = 0; i < 2 * 6 * kRate; i += 2) assert(near(x[i] * x[i] + x[i + 1] * x[i + 1], 0.25, 1e-4));
+    const auto left = [&](double s) { return x[2 * static_cast<std::size_t>(s * kRate)]; };
+    assert(left(2.49) == 0.5F && left(2.6) < 0.5F && near(left(3), 0.5 * std::sqrt(0.5), 1e-3) && near(left(3.5), 0, 1e-3));
+    assert(near(p.position(), 4, 1e-6));  // faded in at 2.5 s from 0.5 s on
+    pull(p, 0.1);
+    assert(log(p) == "s1 f1 s2 f2");
+
+    // A song shorter than the fade still gets heard, and the fades do not overlap.
+    const auto tiny = wav("tiny.wav", kRate / 2, flat(0.5F, 0.5F));
+    Player q(Player::Output::none);
+    q.set_crossfade(5);
+    q.play({1, a});
+    q.set_next({2, tiny});
+    pull(q, 3.8);
+    assert(q.current() == 2);
+    q.set_next({3, b});
+    pull(q, 4.3);
+    assert(log(q) == "s1 f1 s2 f2 s3 f3");
+
+    // Replacing the next song during a fade leaves the fade alone.
+    Player r(Player::Output::none);
+    r.set_crossfade(1);
+    r.play({1, a});
+    r.set_next({2, b});
+    pull(r, 3.5);
+    assert(r.current() == 2);
+    r.set_next({3, tiny});
+    r.set_next({4, tiny});
+    pull(r, 4.5);
+    assert(log(r) == "s1 f1 s2 f2 s4 f4");
+
+    // Switching the crossfade on later moves the start of the next song to its audible part.
+    Player s(Player::Output::none);
+    s.play({1, a});
+    s.set_next({2, b, 1, 2, 0});
+    pull(s, 0.1);
+    s.set_crossfade(1);
+    pull(s, 3.4);
+    assert(s.current() == 2 && near(s.position(), 2.5, 1e-4));
+    s.clear_next();
+    pull(s, 2);
+    assert(log(s) == "s1 f1 s2 f2");
+}
+
+void controls() {
+    const auto low = wav("low.wav", 10 * kRate, sine(100, 0.5));
+    const auto ramp = wav("ramp.wav", 10 * kRate, [](int i) { const float v = static_cast<float>(i) / (10 * kRate); return std::pair{v, v}; });
+    Player p(Player::Output::none);
+    const float limit = 0.015F;  // the sine itself moves by 0.0065 per sample
+    float last = 0;
+    const auto smooth = [&](double s) {
+        const auto x = pull(p, s);
+        assert(biggest_step(x, last) < limit);
+        last = x[x.size() - 2];
+        return x;
+    };
+    p.play({1, low});
+    assert(p.current() == 1 && p.position() == 0 && p.playing());  // at once, before any sound
+    smooth(1.2345);
+    assert(near(p.position(), 1.2345, 1.0 / kRate) && near(p.duration(), 10, 1e-9));
+    p.pause();
+    assert(!p.playing() && p.current() == 1);
+    smooth(0.1);
+    const double held = p.position();
+    const auto quiet = smooth(0.5);
+    assert(std::all_of(quiet.begin(), quiet.end(), [](float v) { return v == 0; }) && p.position() == held && held < 1.25);
+    p.resume();
+    smooth(0.3);
+    assert(near(p.position(), held + 0.3, 1e-4));
+    p.seek(7);
+    assert(p.position() == 7);
+    smooth(0.25);
+    assert(near(p.position(), 7.25, 1e-4));
+    p.set_volume(0.5F);
+    smooth(0.2);
+    p.set_volume(1);
+    smooth(0.2);
+    p.pause();
+    smooth(0.1);
+    p.seek(2);
+    smooth(0.1);
+    assert(near(p.position(), 2, 1e-6) && !p.playing());
+    p.resume();
+    smooth(0.1);
+    p.stop();
+    assert(p.current() == 0 && !p.playing());
+    smooth(0.2);
+    assert(last == 0);
+    p.seek(3);
+    p.set_next({9, low});  // nothing to follow
+    smooth(0.1);
+    assert(log(p) == "s1");
+
+    // After a seek the samples are the ones from there.
+    Player q(Player::Output::none);
+    q.play({1, ramp});
+    for (const double to : {9.0, 0.0, 5.5, 3.25}) {
+        q.seek(to);
+        const auto x = pull(q, 0.1);
+        assert(near(x[x.size() - 2], (to + 0.1) / 10, 1e-4));
+    }
+    // Near the end and past it.
+    q.set_next({2, ramp});
+    q.seek(9.999);
+    pull(q, 0.1);
+    assert(q.current() == 2 && near(q.position(), 0.099, 1e-4));
+    q.seek(1e300);
+    assert(near(q.position(), 10, 1e-9));
+    pull(q, 0.1);
+    assert(q.current() == 0);
+    q.play({3, ramp});
+    q.set_next({4, ramp});
+    q.seek(-5);
+    q.seek(50);
+    pull(q, 0.1);
+    assert(q.current() == 4 && log(q) == "s1 f1 s2 f2 s3 f3 s4");
+    // While paused, another song starts without a piece of the old one.
+    q.seek(9);
+    pull(q, 0.1);
+    q.pause();
+    pull(q, 0.1);
+    q.play({5, ramp});
+    assert(q.playing());
+    const auto x = pull(q, 0.1);
+    assert(*std::max_element(x.begin(), x.end()) < 0.011F && q.current() == 5);
+}
+
+void unreadable() {
+    const auto good = wav("good.wav", kRate, flat(0.5F, 0.5F)), empty = wav("empty.wav", 0, flat(0, 0));
+    const std::string bad = dir / "bad.mp3";
+    std::FILE* f = std::fopen(bad.c_str(), "wb");
+    std::fputs("this is not music", f);
+    std::fclose(f);
+    for (const std::string& broken : {bad, empty, std::string(dir / "missing.flac"), dir.string()}) {
+        Player p(Player::Output::none);
+        p.play({1, broken});
+        p.set_next({2, good});
+        const auto x = pull(p, 0.5);
+        assert(x[1000] == 0.5F && p.current() == 2 && log(p) == "x1 s2");
+        p.set_next({3, broken});  // reported early, so that there is time for another
+        pull(p, 0.1);
+        assert(p.current() == 2 && log(p) == "x3");
+        p.set_next({4, good});
+        pull(p, 0.5);
+        assert(p.current() == 4 && log(p) == "f2 s4");
+        p.play({5, broken});
+        pull(p, 0.1);
+        assert(p.current() == 0 && log(p) == "x5");
+    }
+}
+
+// Headers that promise more than the file holds.
+void damaged() {
+    const auto a = wav("cut_l.wav", 2 * kRate, flat(0.5F, 0), kRate, 20 * kRate), b = wav("r.wav", 4 * kRate, flat(0, 0.5F));
+    const auto m = mp3("cut.mp3", 100, 5000);  // 2.6 s of 130 s
+    assert(Decoder(m, 0, 0).duration() > 100 && Decoder(a, 0, 0).ok());
+    for (const std::string& path : {a, m})
+        for (const double fade : {0.0, 1.0, 6.0}) {
+            Player p(Player::Output::none);
+            p.set_crossfade(fade);
+            p.play({1, path, 1, 0, path == a ? 20.0 : 130.0});
+            p.set_next({2, b});
+            const auto x = pull(p, 1);
+            auto y = pull(p, 2);
+            y.insert(y.begin(), x.begin(), x.end());
+            assert(p.current() == 2 && log(p) == "s1 f1 s2");
+            if (path == a)  // no hole, whether joined or faded
+                for (std::size_t i = 0; i < y.size(); i += 2) assert(near(y[i] * y[i] + y[i + 1] * y[i + 1], 0.25, 2e-3));
+        }
+    for (const std::string& path : {a, m})
+        for (const double to : {5.0, 19.99, 1e6}) {
+            Player p(Player::Output::none);
+            p.play({1, path});
+            p.set_next({2, b});
+            pull(p, 0.5);
+            p.seek(to);
+            pull(p, 0.5);
+            assert(p.current() == 2 && log(p) == "s1 f1 s2");
+            p.play({3, path});
+            pull(p, 0.1);
+            p.seek(to);
+            pull(p, 0.1);
+            assert(p.current() == 0 && log(p) == "s3 f3");
+        }
+}
+
+void loudness_and_levels() {
+    const auto loud = wav("loud.wav", 2 * kRate, sine(1000, 0.8));
+    Player p(Player::Output::none);
+    p.play({1, loud, 4});
+    const auto x = pull(p, 1);
+    assert(*std::max_element(x.begin(), x.end()) > 0.9F);  // pull() checks that nothing goes over 1
+    float bands[32];
+    p.levels(bands, 32);
+    const auto top = std::max_element(bands, bands + 32) - bands;
+    assert(top == static_cast<int>(32 * std::log(1000.0 / 40) / std::log(400.0)) && bands[top] > 0.9F && bands[0] < 0.2F);
+    p.play({2, loud, 1});
+    const auto y = pull(p, 2);
+    assert(near(*std::max_element(y.begin() + kRate, y.end()), 0.8, 1e-3));
+    p.set_volume(0);
+    p.play({3, loud, 1});
+    pull(p, 0.1);
+    const auto z = pull(p, 0.1);
+    assert(std::all_of(z.begin(), z.end(), [](float v) { return v == 0; }));
+    p.stop();
+    pull(p, 0.2);
+    p.levels(bands, 32);
+    assert(*std::max_element(bands, bands + 32) == 0);
+    p.levels(nullptr, 0);
+}
+
+// One thread gives quick random orders while another pulls sound; the player goes away in whatever state it is in.
+void storm() {
+    std::vector<std::string> files;
+    for (int i = 0; i < 4; ++i)
+        files.push_back(wav(("s" + std::to_string(i) + ".wav").c_str(), 3000 + i * 30000, sine(200 + 100 * i, 0.5, 44100), 44100));
+    files.push_back(dir / "missing.ogg");
+    files.push_back(mp3("storm.mp3", 20, 900));
+    std::size_t heard = 0;
+    for (unsigned seed = 0; seed < 8; ++seed) {
+        std::mt19937 rng(seed);
+        Player p(Player::Output::none);
+        std::atomic<bool> quit{false};
+        std::thread audio([&] {
+            std::vector<float> x(2 * 700);
+            while (!quit) {
+                p.render(x.data(), 700);
+                for (float v : x) assert(std::isfinite(v) && std::abs(v) <= 1);
+            }
+        });
+        std::uint64_t token = 0;
+        std::vector<std::uint64_t> started;
+        for (int i = 0; i < 400; ++i) {
+            const auto item = [&] { return PlayItem{++token, files[rng() % files.size()], 1.5F, 0.01 * (rng() % 5), rng() % 2 ? 0.3 : 0.0}; };
+            switch (rng() % 12) {
+                case 0: case 1: p.play(item()); break;
+                case 2: case 3: case 4: p.set_next(item()); break;
+                case 5: p.clear_next(); break;
+                case 6: p.pause(); break;
+                case 7: p.resume(); break;
+                case 8: p.stop(); break;
+                case 9: p.seek((rng() % 120) / 100.0); break;
+                case 10: p.set_crossfade((rng() % 3) / 10.0); break;
+                default: p.set_volume((rng() % 10) / 9.0F);
+            }
+            float bands[16];
+            p.levels(bands, 16);
+            assert(p.position() >= 0 && p.duration() >= 0 && p.current() <= token);
+            const auto note = [&] {
+                for (const auto& e : p.poll())
+                    if (e.kind == PlayerEvent::started) started.push_back(e.token);
+            };
+            note();
+            // Bursts of orders, and now and then a song that must get through, however slow the machine is.
+            if (i % 5 == 0) std::this_thread::sleep_for(std::chrono::microseconds(rng() % 500));
+            if (i % 40 == 39) {
+                p.play({++token, files[3]});
+                while (started.empty() || started.back() != token) {
+                    std::this_thread::sleep_for(std::chrono::microseconds(200));
+                    note();
+                }
+            }
+        }
+        assert(std::is_sorted(started.begin(), started.end()));
+        heard += started.size();
+        assert(std::adjacent_find(started.begin(), started.end()) == started.end());  // each song starts once
+        quit = true;
+        audio.join();
+        // It still works after all that.
+        p.poll();
+        p.set_crossfade(0);
+        p.set_volume(1);
+        p.play({++token, files[3]});
+        std::vector<float> x(2 * 4800);
+        p.render(x.data(), 4800);
+        assert(p.current() == token && near(p.position(), 0.1, 1e-4));
+    }
+    std::printf("storm: %zu songs started\n", heard);
+    assert(heard >= 80);
+    for (int i = 0; i < 20; ++i) {  // gone at once
+        Player p(Player::Output::none);
+        if (i % 4 > 0) p.play({1, files[3]});
+        if (i % 4 > 1) p.set_next({2, files[2]});
+        if (i % 4 > 2) p.seek(0.5);
+    }
+    Player unused;  // must not touch the sound card before play()
+    assert(unused.current() == 0 && unused.poll().empty());
+}
+
+}  // namespace
+
+int main() {
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);  // keep the numbers when an assert fails
+    std::string pattern = std::filesystem::temp_directory_path() / "offbeat_player_XXXXXX";
+    assert(mkdtemp(pattern.data()));
+    dir = pattern;
+    gapless();
+    crossfade();
+    controls();
+    unreadable();
+    damaged();
+    loudness_and_levels();
+    storm();
+    std::filesystem::remove_all(dir);
+    std::puts("player: ok");
+}

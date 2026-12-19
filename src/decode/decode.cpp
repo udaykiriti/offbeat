@@ -127,6 +127,7 @@ struct Decoder::Impl {
     bool over = false;    // after a seek past the end: Ogg readers would go on from some earlier place
     std::string error, path;
     int rate = 0, channels = 0;
+    bool from_mono = false;  // the file has one channel and two are wanted
     double duration = 0;
     Pipe pipe;
 
@@ -149,6 +150,7 @@ struct Decoder::Impl {
         if (rate == 0) rate = static_cast<int>(value("sample_rate="));
         if (channels == 0) channels = static_cast<int>(value("channels="));
         duration = value("duration=");
+        from_mono = channels == 2 && value("channels=") == 1;
         if (rc == ENOENT) error = kNoFfmpeg;
         else if (rc != 0) error = std::strerror(rc);
         else if (value("sample_rate=") <= 0 || rate <= 0 || channels <= 0) error = "no sound that ffmpeg can read";
@@ -156,8 +158,12 @@ struct Decoder::Impl {
     }
 
     bool start_ffmpeg(double from) {
-        const int rc = pipe.start({"ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-ss", std::to_string(from), "-i", "file:" + path, "-map", "0:a:0",
-                                   "-f", "f32le", "-ar", std::to_string(rate), "-ac", std::to_string(channels), "pipe:1"});
+        std::vector<std::string> command = {"ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                                            "-ss", std::to_string(from), "-i", "file:" + path, "-map", "0:a:0"};
+        // By itself ffmpeg makes mono 3 dB quieter on two channels; miniaudio and we do not.
+        if (from_mono) command.insert(command.end(), {"-af", "pan=stereo|c0=c0|c1=c0"});
+        command.insert(command.end(), {"-f", "f32le", "-ar", std::to_string(rate), "-ac", std::to_string(channels), "pipe:1"});
+        const int rc = pipe.start(command);
         if (rc != 0) error = rc == ENOENT ? kNoFfmpeg : std::strerror(rc);
         return rc == 0;
     }
