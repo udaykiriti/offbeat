@@ -10,6 +10,7 @@
 #include <deque>
 #include <memory>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "app/controller.h"
@@ -86,7 +87,9 @@ private:
     Reply cover(const QByteArray& query) const;
     std::vector<SyncList> sync_lists() const;
     Reply sync_catalog() const;
+    std::optional<Track> sync_track(const QByteArray& query) const;  // a song of the catalog, by ?id=
     Reply sync_file(const QByteArray& query, const QHash<QByteArray, QByteArray>& headers) const;
+    Reply sync_lyrics(const QByteArray& query) const;
     Reply history(const QByteArray& body);
     Reply add(const QByteArray& body, const QString& name, const QHostAddress& peer);
     static Reply error(int status, const char* text);

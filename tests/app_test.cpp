@@ -773,6 +773,7 @@ void test_phone_app(const fs::path& dir) {
     assert(status(http(port, request(port, "GET", "/api/now", {}, cookie))) == 200);
     assert(status(http(port, request(port, "GET", "/api/remote/state", {}, cookie))) == 401);
     assert(status(http(port, request(port, "GET", "/api/sync/catalog", {}, cookie))) == 401);
+    assert(status(http(port, request(port, "GET", "/api/sync/lyrics?id=" + QByteArray::number(one), {}, cookie))) == 401);
     assert(status(call("GET", "/api/remote/state", QByteArray(32, '0'))) == 401);
     party->stop();
     assert(party->running() && status(call("GET", "/")) == 404 && status(call("GET", "/api/remote/state", token)) == 200);
@@ -852,6 +853,19 @@ void test_phone_app(const fs::path& dir) {
     assert(status(call("GET", file, token, {}, "Range: bytes=" + QByteArray::number(bytes.size()) + "-\r\n")) == 416);
     assert(status(call("GET", "/api/sync/file?id=" + QByteArray::number(four), token)) == 404);
     assert(status(call("GET", "/api/sync/file?id=../one.wav", token)) == 404 && status(call("GET", file)) == 401);
+
+    // Lyrics: what offbeat's own reader finds, timed ones as LRC with the offset applied; only songs of the catalog.
+    std::ofstream(music / "one.lrc") << "[ar:Band]\n[offset:+500]\n[00:01.50][01:02.00]La <00:02.00>la\n[00:10.00]Héé\n";
+    std::ofstream(music / "two.txt") << "\nFirst line\nSecond\n";
+    std::ofstream(music / "four.txt") << "Not in a list\n";
+    const QByteArray timed = call("GET", "/api/sync/lyrics?id=" + QByteArray::number(one), token);
+    assert(status(timed) == 200 && timed.contains("Content-Type: text/plain; charset=utf-8") && timed.contains("X-Lyrics: timed"));
+    assert(payload(timed) == "[00:01.00]La la\n[00:09.50]H\xC3\xA9\xC3\xA9\n[01:01.50]La la\n");
+    const QByteArray plain = call("GET", "/api/sync/lyrics?id=" + QByteArray::number(two), token);
+    assert(status(plain) == 200 && plain.contains("X-Lyrics: plain") && payload(plain) == "First line\nSecond\n");
+    assert(status(call("GET", "/api/sync/lyrics?id=" + QByteArray::number(three), token)) == 404);
+    assert(status(call("GET", "/api/sync/lyrics?id=" + QByteArray::number(four), token)) == 404);
+    assert(status(call("GET", "/api/sync/lyrics?id=" + QByteArray::number(one))) == 401);
 
     // History: matched by id or by name and length, each event once, also after a restart.
     const auto entry = [](const char* event, const QJsonValue& song, const char* artist, const char* title, int length_ms, int heard_ms,

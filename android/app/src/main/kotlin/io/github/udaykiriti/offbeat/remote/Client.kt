@@ -97,6 +97,22 @@ class Client(private val baseUrl: String, var token: String? = null) {
     /** Feature 12, see docs/protocol.md "Sync". A big library's catalog is several MB. */
     fun syncCatalog(): Catalog = parseCatalog(request("GET", "/api/sync/catalog", limit = 64 shl 20))
 
+    /** (timed, text) of song [id]'s lyrics as offbeat's own lyrics view finds them; null when it has none. */
+    fun lyrics(id: Long): Pair<Boolean, String>? {
+        val c = open("GET", "/api/sync/lyrics?id=$id")
+        try {
+            val status = c.responseCode
+            if (status == 404) return null
+            if (status != 200) throw ApiException(status, "HTTP $status")
+            return (c.getHeaderField("X-Lyrics") == "timed") to String(c.inputStream.use { readAtMost(it, 1 shl 20) }, Charsets.UTF_8)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** offbeat's liked songs, by offbeat id. */
+    fun likes(): Set<Long> = request("GET", "/api/likes").optJSONArray("ids").ids().toSet()
+
     /**
      * Streams song [id] from byte [from] on. [read] gets true when offbeat resumed at [from] (206) and
      * false when it sends the whole file (200), for instance because the song changed since [etag].

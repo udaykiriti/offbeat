@@ -6,7 +6,10 @@ songs. Wi-Fi sync (Sync tab): tick Liked songs and playlists and copy them into 
 laid out as offbeat's USB "Send to phone…" does. And a player of its own (Player tab): the music in the
 phone's Music folder, by song, album, artist, playlist (.m3u8) or heart, gapless, with lock-screen and
 Bluetooth controls. It never changes or deletes a music file. What it plays goes back to offbeat's history
-when the phone is paired and on Wi-Fi.
+when the phone is paired and on Wi-Fi, and offbeat's hearts come back to the songs sync put here (a heart
+changed on the phone after offbeat was asked stays). Sync also brings each song's lyrics, which the player
+shows with the current line marked, and keeps the playlists it wrote, so the Player lists them even where
+Android 13 and later hide .m3u8 files.
 
 It talks only to offbeat on your own Wi-Fi, over the protocol in [../docs/protocol.md](../docs/protocol.md).
 No account, no internet, no Google services, no analytics. It refuses any address that is not a home

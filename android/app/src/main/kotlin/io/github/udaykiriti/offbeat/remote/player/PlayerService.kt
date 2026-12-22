@@ -161,7 +161,7 @@ class PlayerService : Service() {
     fun setRepeat(r: PlayQueue.Repeat) { queue.repeat = r; prepareNext(); changed() }
 
     /** offbeat's id of a song that Wi-Fi sync put here: same MediaStore row, though the volume name in the uri differs. */
-    private fun offbeatId(s: Song): Long? {
+    fun offbeatId(s: Song): Long? {
         val row = s.uri.lastPathSegment ?: return null
         // shortcut: on Android 8-9 sync records file paths, so plays there are matched by name and length instead.
         return SyncIndex.read(SyncIndex.file(this)).entries
@@ -305,9 +305,23 @@ class PlayerService : Service() {
         else startForeground(1, notification())
 }
 
-// Hearts kept on the phone, by MediaStore id. offbeat learns of changes through the history.
+// Hearts kept on the phone, by MediaStore id. offbeat learns of changes through the history, and the phone of
+// offbeat's through /api/likes; newest change wins (see mergeLikes).
 class Likes(ctx: Context) {
     private val prefs = ctx.getSharedPreferences("likes", Context.MODE_PRIVATE)
+    private val times = ctx.getSharedPreferences("like-times", Context.MODE_PRIVATE)  // when the phone last changed each heart
     fun has(s: Song) = prefs.getBoolean(s.id.toString(), false)
-    fun set(s: Song, on: Boolean) = prefs.edit().apply { if (on) putBoolean(s.id.toString(), true) else remove(s.id.toString()) }.apply()
+    fun set(s: Song, on: Boolean) {
+        store(s.id, on)
+        times.edit().putLong(s.id.toString(), System.currentTimeMillis()).apply()
+    }
+
+    /** offbeat's hearts ([liked], asked for at [asked]) for the songs sync put here ([where]: offbeat id -> location). */
+    fun takeFromOffbeat(liked: Set<Long>, where: Map<Long, String>, asked: Long) {
+        // shortcut: on Android 8-9 the index holds file paths, not MediaStore rows, so offbeat's hearts are not shown there.
+        val rows = where.mapNotNull { (id, at) -> SyncIndex.rowOf(at)?.let { id to it } }.toMap()
+        for ((row, on) in mergeLikes(liked, rows, { times.getLong(it.toString(), 0) }, asked)) store(row, on)
+    }
+
+    private fun store(row: Long, on: Boolean) = prefs.edit().apply { if (on) putBoolean(row.toString(), true) else remove(row.toString()) }.apply()
 }

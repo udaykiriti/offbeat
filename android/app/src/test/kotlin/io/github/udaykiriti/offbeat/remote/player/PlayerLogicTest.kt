@@ -94,4 +94,33 @@ class PlayerLogicTest {
         assertTrue(like.json().contains("\"title\":\"a\\\"b\\\\c\\u000a\""))
         assertTrue(like.json().contains("\"id\":7,") && like.json().endsWith("\"liked_change\":\"like\"}"))
     }
+
+    @Test fun lrcTimesOffsetAndWordTimes() {
+        val l = Lrc.parse("\uFEFF[ar:Band]\n[offset:+500]\n[00:01.50][01:02]La <00:02.00>la\n\n[00:10.25]Two\n[bad line\n")
+        assertTrue(l.timed)
+        assertEquals(listOf(Lrc.Line(1000, "La la"), Lrc.Line(9750, "Two"), Lrc.Line(61500, "La la")), l.lines)
+        assertEquals(-1, l.lineAt(999)); assertEquals(0, l.lineAt(1000)); assertEquals(1, l.lineAt(60_000)); assertEquals(2, l.lineAt(99_000))
+        assertEquals(400, Lrc.parse("[offset:-300]\n[00:00.10]Two").lines.single().ms)
+        val plain = Lrc.parse("\n[Chorus]\nWords here\n\n")
+        assertFalse(plain.timed)
+        assertEquals(listOf("[Chorus]", "Words here"), plain.lines.map { it.text })
+        assertEquals(-1, plain.lineAt(5000))
+        assertEquals(listOf("[ar:x]", "", "b"), Lrc.plain("[ar:x]\n\nb\n\n").lines.map { it.text })
+    }
+
+    @Test fun syncedPlaylistsWinByName() {
+        val songs = mapOf(1L to "one", 2L to "two")
+        val merged = mergeLists(mapOf("Road" to listOf(2L, 9L, 1L)), songs::get,
+            listOf("road" to listOf("usb"), "Other" to listOf("x")))
+        assertEquals(listOf("Road" to listOf("two", "one"), "Other" to listOf("x")), merged)
+        assertEquals(listOf("Other" to listOf("x")), mergeLists(emptyMap(), songs::get, listOf("Other" to listOf("x"))))
+    }
+
+    @Test fun likesNewestChangeWins() {
+        // offbeat ids 1..4 synced to rows 11..14; offbeat likes 1 and 2; the phone changed 12 and 14 after asking.
+        val rows = mapOf(1L to 11L, 2L to 12L, 3L to 13L, 4L to 14L)
+        val changed = mapOf(12L to 2000L, 13L to 500L, 14L to 1000L)
+        assertEquals(mapOf(11L to true, 13L to false),
+            mergeLikes(setOf(1L, 2L, 7L), rows, { changed[it] ?: 0 }, asked = 1000))
+    }
 }

@@ -148,11 +148,23 @@ class SyncService : Service() {
         val owned = prefs.getStringSet("synced_lists", emptySet())!!.associate { it.substringBefore('\t') to it.substringAfter('\t') }
         val mine = owned.toMutableMap()
         var listsLeft = 0
+        val written = mutableMapOf<String, List<Long>>()
         for ((name, text) in plan.lists) {
             val at = store.writeList(name, text, owned[name])
-            if (at == null) listsLeft++ else { mine[name] = at; scan += at }
+            if (at == null) listsLeft++ else { mine[name] = at; scan += at; written[name.removeSuffix(".m3u8")] = plan.ids.getValue(name) }
         }
         prefs.edit().putStringSet("synced_lists", mine.map { "${it.key}\t${it.value}" }.toSet()).apply()
+        // Android 13 and later may hide .m3u8 files from the player; it reads the lists from here as well.
+        SyncIndex.putLists(SyncIndex.listsFile(this), written)
+
+        // Android 11 and later do not let the app read .lrc files next to songs, so lyrics go to app-private storage.
+        show("Getting lyrics…")
+        val ids = catalog.lists.filter { it.name in chosen }.flatMap { it.ids }.filter { it in catalog.songs }.distinct()
+        val lyrics = try {
+            "${fetchLyrics(client, ids, File(filesDir, "lyrics")) { cancel }} with lyrics."
+        } catch (e: IOException) {
+            "Lyrics stopped: ${e.message}"
+        }
         if (Build.VERSION.SDK_INT < 29 && scan.isNotEmpty()) MediaScannerConnection.scanFile(this, scan.toTypedArray(), null, null)
 
         io.github.udaykiriti.offbeat.remote.player.HistoryUpload.sendSoon(this)  // on Wi-Fi and paired just now, so a good moment to hand over plays
@@ -160,6 +172,7 @@ class SyncService : Service() {
             append("Done: $copied copied, ${plan.skipped} already there.")
             if (leftAlone > 0) append(" $leftAlone left alone: a different file has that name.")
             if (listsLeft > 0) append(" $listsLeft playlist files left alone: a file not written by offbeat has that name.")
+            append(" ").append(lyrics)
         }
     }
 

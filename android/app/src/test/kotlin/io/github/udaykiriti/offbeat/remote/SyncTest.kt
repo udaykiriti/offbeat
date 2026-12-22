@@ -59,6 +59,22 @@ class SyncTest {
             out.write(song, from, song.size - from)
             out.close()
         }
+        server.createContext("/api/sync/lyrics") { ex ->
+            val (status, kind, text) = when (ex.requestURI.query) {
+                "id=1" -> Triple(200, "timed", "[00:01.00]Héé\n")
+                "id=2" -> Triple(200, "plain", "Just words\n")
+                else -> Triple(404, "", "{\"error\":\"No lyrics\"}")
+            }
+            val b = text.toByteArray(Charsets.UTF_8)
+            if (kind.isNotEmpty()) ex.responseHeaders.add("X-Lyrics", kind)
+            ex.sendResponseHeaders(status, b.size.toLong())
+            ex.responseBody.use { it.write(b) }
+        }
+        server.createContext("/api/likes") { ex ->
+            val b = "{\"ids\":[3,1]}".toByteArray()
+            ex.sendResponseHeaders(200, b.size.toLong())
+            ex.responseBody.use { it.write(b) }
+        }
         server.createContext("/api/sync/catalog") { ex ->
             val b = catalog.toByteArray()
             ex.sendResponseHeaders(200, b.size.toLong())
@@ -205,5 +221,34 @@ class SyncTest {
         assertNull(SyncIndex.idOf(f, "/sdcard/Music/c.wav"))
         f.writeText("not json")
         assertTrue(SyncIndex.read(f).isEmpty())
+    }
+
+    @Test
+    fun lyricsGoToPrivateFiles() {
+        val lyrics = File(dir, "lyrics")
+        lyrics.mkdirs()
+        File(lyrics, "1.txt").writeText("old")    // was plain, now timed
+        File(lyrics, "3.lrc").writeText("[00:01.00]old")  // offbeat has none any more
+        assertEquals(2, fetchLyrics(client(), listOf(1L, 2L, 3L), lyrics) { false })
+        assertEquals("[00:01.00]Héé\n", lyricsFile(lyrics, 1)!!.readText())
+        assertEquals("1.lrc", lyricsFile(lyrics, 1)!!.name)
+        assertEquals("2.txt", lyricsFile(lyrics, 2)!!.name)
+        assertNull(lyricsFile(lyrics, 3))
+        assertEquals(setOf("1.lrc", "2.txt"), lyrics.list()!!.toSet())
+        assertEquals(0, fetchLyrics(client(), listOf(1L), lyrics) { true })  // cancelled: stops, keeps what is there
+        assertEquals(setOf(3L, 1L), client().likes())
+    }
+
+    @Test
+    fun syncedListsAreKept() {
+        val c = client().syncCatalog()
+        assertEquals(mapOf("Road_ trip.m3u8" to listOf(1L, 2L)), planSync(c, setOf("Road: trip")) { false }.ids)
+        val f = File(dir, "synced-lists.json")
+        assertTrue(SyncIndex.readLists(f).isEmpty())
+        SyncIndex.putLists(f, mapOf("Road_ trip" to listOf(1L, 2L), "Liked songs" to listOf(3L)))
+        SyncIndex.putLists(f, mapOf("Road_ trip" to listOf(2L, 1L)))
+        assertEquals(mapOf("Road_ trip" to listOf(2L, 1L), "Liked songs" to listOf(3L)), SyncIndex.readLists(f))
+        assertEquals(6L, SyncIndex.rowOf("content://media/external_primary/audio/media/6"))
+        assertNull(SyncIndex.rowOf("/sdcard/Music/b.wav"))
     }
 }

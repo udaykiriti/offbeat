@@ -28,7 +28,7 @@ data class Catalog(val lists: List<SyncList>, val songs: Map<Long, SyncSong>)
 
 const val LIKED = "Liked songs"
 
-private fun JSONArray?.ids() = if (this == null) emptyList() else (0 until length()).map { getLong(it) }
+internal fun JSONArray?.ids() = if (this == null) emptyList() else (0 until length()).map { getLong(it) }
 
 fun parseCatalog(o: JSONObject): Catalog {
     val songs = mutableMapOf<Long, SyncSong>()
@@ -68,8 +68,8 @@ fun m3u8(songs: List<SyncSong>): String = buildString {
     }
 }
 
-/** [fetch] each song once, in list order; [lists] are (file name in Music/, text). */
-data class SyncPlan(val fetch: List<SyncSong>, val skipped: Int, val lists: List<Pair<String, String>>)
+/** [fetch] each song once, in list order; [lists] are (file name in Music/, text); [ids]: file name -> the list's songs. */
+data class SyncPlan(val fetch: List<SyncSong>, val skipped: Int, val lists: List<Pair<String, String>>, val ids: Map<String, List<Long>>)
 
 /** [isThere] says a song is already on the phone with the same size. */
 fun planSync(catalog: Catalog, chosen: Collection<String>, isThere: (SyncSong) -> Boolean): SyncPlan {
@@ -78,6 +78,7 @@ fun planSync(catalog: Catalog, chosen: Collection<String>, isThere: (SyncSong) -
     var skipped = 0
     val taken = mutableSetOf<String>()
     val lists = mutableListOf<Pair<String, String>>()
+    val ids = mutableMapOf<String, List<Long>>()
     for (l in catalog.lists.filter { it.name in chosen }) {
         val songs = l.ids.mapNotNull { catalog.songs[it] }
         for (s in songs) if (seen.add(s.id)) if (isThere(s)) skipped++ else fetch += s
@@ -87,8 +88,9 @@ fun planSync(catalog: Catalog, chosen: Collection<String>, isThere: (SyncSong) -
         var n = 2
         while (!taken.add(name.lowercase())) name = "$base (${n++}).m3u8"
         lists += name to m3u8(songs)
+        ids[name] = songs.map { it.id }
     }
-    return SyncPlan(fetch, skipped, lists)
+    return SyncPlan(fetch, skipped, lists, ids)
 }
 
 /** Where one song goes while it downloads: a pending MediaStore item or a .part file. */
@@ -161,4 +163,28 @@ fun download(client: Client, song: SyncSong, sink: Sink, cancelled: () -> Boolea
     } finally {
         if (!done) sink.discard()
     }
+}
+
+/** Song [id]'s lyrics in [dir]: <id>.lrc when timed, <id>.txt when plain; null when there are none. */
+fun lyricsFile(dir: File, id: Long): File? = listOf("lrc", "txt").map { File(dir, "$id.$it") }.firstOrNull { it.isFile }
+
+/**
+ * Fetches the lyrics of [ids] into [dir] (app-private), replacing what was there; a song offbeat has none for
+ * loses its old file. Stops quietly when [cancelled]. Returns how many songs have lyrics.
+ */
+fun fetchLyrics(client: Client, ids: Collection<Long>, dir: File, cancelled: () -> Boolean): Int {
+    dir.mkdirs()
+    var found = 0
+    for (id in ids) {
+        if (cancelled()) break
+        val got = client.lyrics(id)
+        val keep = got?.let { File(dir, "$id." + if (it.first) "lrc" else "txt") }
+        for (ext in listOf("lrc", "txt")) File(dir, "$id.$ext").takeIf { it != keep }?.delete()
+        if (got == null || keep == null) continue
+        val tmp = File(dir, "$id.tmp")
+        tmp.writeText(got.second, Charsets.UTF_8)
+        if (!tmp.renameTo(keep)) throw IOException("could not write ${keep.name}")
+        found++
+    }
+    return found
 }

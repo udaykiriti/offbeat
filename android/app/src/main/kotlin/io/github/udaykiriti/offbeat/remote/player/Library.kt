@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import io.github.udaykiriti.offbeat.remote.SyncIndex
 import java.io.File
 
 // rel: the path under the shared storage root, like "Music/Artist/Album/Song.flac".
@@ -38,7 +39,17 @@ object Library {
         return out
     }
 
+    // The lists Wi-Fi sync saved, then .m3u8 files of other names (copied over USB, or older Android).
     fun playlists(ctx: Context, songs: List<Song>): List<Playlist> {
+        val where = SyncIndex.read(SyncIndex.file(ctx))
+        val byRow = songs.associateBy { it.id }
+        val byPath = songs.associateBy { root + it.rel }
+        val song = { id: Long -> where[id]?.let { at -> SyncIndex.rowOf(at)?.let(byRow::get) ?: byPath[at] } }
+        return mergeLists(SyncIndex.readLists(SyncIndex.listsFile(ctx)), song, m3u8s(ctx, songs).map { it.name to it.songs })
+            .map { Playlist(it.first, it.second) }
+    }
+
+    private fun m3u8s(ctx: Context, songs: List<Song>): List<Playlist> {
         val files = MediaStore.Files.getContentUri("external")
         val byPath = songs.associateBy { "/" + it.rel }
         val out = ArrayList<Playlist>()

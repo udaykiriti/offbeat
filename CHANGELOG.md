@@ -106,3 +106,12 @@ a phone gets only the songs of its lists. Tests: in `app`.
 ## 15. Phone app release build
 `./gradlew assembleRelease` makes a signed APK of about 80 KB, shrunk with R8. The signing key and its password
 stay outside the repo, in `~/.gradle/gradle.properties`; without them the APK is unsigned.
+
+## Phone app: playlists, lyrics and likes
+Wi-Fi sync keeps the playlists it wrote in the app's own storage, so the Player lists them on Android 13 and
+later too, where .m3u8 files may be hidden; .m3u8 files of other names still show. It also fetches each song's
+lyrics, the ones offbeat's own lyrics view finds, from the new `/api/sync/lyrics`, and the Player shows them
+with the current line marked. When paired and on Wi-Fi the phone takes offbeat's hearts for the songs sync
+put there, after sending its own; a heart changed on the phone after it asked stays. Tests: in `app`
+(lyrics timed, plain, none, not in the catalog, guest refused) and `./gradlew testDebugUnitTest` (LRC,
+playlist merge, likes merge, lyrics download against a fake server).

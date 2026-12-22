@@ -21,6 +21,32 @@ object SyncIndex {
         emptyMap()
     }
 
+    /** The MediaStore row of a content:// location; null for a file path (Android 8 and 9). */
+    fun rowOf(location: String): Long? =
+        if (location.startsWith("content://")) location.substringAfterLast('/').toLongOrNull() else null
+
+    /** The playlists Wi-Fi sync wrote: name (the .m3u8 file name without ".m3u8") -> offbeat ids, in order. */
+    fun listsFile(context: Context) = File(context.filesDir, "synced-lists.json")
+
+    @Synchronized
+    fun readLists(file: File): Map<String, List<Long>> = try {
+        val o = JSONObject(file.readText())
+        o.keys().asSequence().associateWith { o.getJSONArray(it).ids() }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    /** Adds or replaces lists by name; the rest stay. */
+    @Synchronized
+    fun putLists(file: File, lists: Map<String, List<Long>>) {
+        if (lists.isEmpty()) return
+        val o = JSONObject()
+        for ((name, ids) in readLists(file) + lists) o.put(name, org.json.JSONArray(ids))
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(o.toString())
+        if (!tmp.renameTo(file)) throw java.io.IOException("could not write ${file.name}")
+    }
+
     /** The offbeat id of the song at [location], or null when Wi-Fi sync did not put it there. */
     fun idOf(file: File, location: String): Long? = read(file).entries.firstOrNull { it.value == location }?.key
 

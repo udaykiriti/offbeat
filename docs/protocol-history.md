@@ -35,3 +35,8 @@ answer; on any error it keeps them and tries again later. `400` for a batch over
 ## GET /api/likes
 
 `200 {"ids": [1234, 99]}`: offbeat's liked songs, so the phone shows the same hearts.
+
+The phone asks after it sent all its waiting entries, so offbeat's answer already holds every heart changed on
+the phone before it asked. It then sets the hearts of the songs Wi-Fi sync put there to offbeat's answer,
+except a heart changed on the phone after it asked: the newest change wins. Songs not from Wi-Fi sync keep
+the phone's own hearts.

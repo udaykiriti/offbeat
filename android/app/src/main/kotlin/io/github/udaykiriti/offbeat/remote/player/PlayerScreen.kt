@@ -13,6 +13,8 @@ import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
 import io.github.udaykiriti.offbeat.remote.MainActivity
+import io.github.udaykiriti.offbeat.remote.lyricsFile
+import java.io.File
 
 // Feature 13: the music under Music/ on this phone, played here. Lists: songs, albums, artists, playlists, liked.
 class PlayerScreen(private val act: MainActivity) {
@@ -41,6 +43,11 @@ class PlayerScreen(private val act: MainActivity) {
         svc { it.setRepeat(PlayQueue.Repeat.entries[(it.queue.repeat.ordinal + 1) % 3]) }
     }
     private val like = button("♡") { svc { it.toggleLike() } }
+    // shortcut: lyrics as plain text in place of the list, the current line marked; the Compose UI replaces this.
+    private var lyricsOn = false
+    private var lyricsFor: Song? = null
+    private var lyrics: Lrc? = null
+    private val lyricsButton = button("Lyrics") { lyricsOn = !lyricsOn; lyricsFor = null; if (lyricsOn) tick() else showTab(lastTab) }
     private var lastTab = "Songs"
     private val onChange: () -> Unit = { update() }
     val view: View
@@ -67,7 +74,7 @@ class PlayerScreen(private val act: MainActivity) {
         for (b in listOf(button("Previous") { svc { it.skip(false) } }, toggle, button("Next") { svc { it.skip(true) } }))
             controls.addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         val modes = LinearLayout(act)
-        for (b in listOf(shuffle, repeat, like)) modes.addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        for (b in listOf(shuffle, repeat, like, lyricsButton)) modes.addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         view = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             addView(tabs)
@@ -107,6 +114,9 @@ class PlayerScreen(private val act: MainActivity) {
 
     private fun showTab(name: String) {
         lastTab = name
+        lyricsOn = false
+        message.maxLines = Int.MAX_VALUE
+        list.visibility = View.VISIBLE
         back.visibility = View.GONE
         when (name) {
             "Songs" -> showSongs(songs, null)
@@ -152,8 +162,27 @@ class PlayerScreen(private val act: MainActivity) {
         if (p != null && p.listener == null) p.listener = onChange  // the service started after the screen
         update()
         if (!draggingSeek) { seek.max = (p?.durationMs ?: 0).toInt(); seek.progress = (p?.positionMs ?: 0).toInt() }
+        if (lyricsOn) showLyrics(p)
         act.main.removeCallbacks(tickRunnable)
-        act.main.postDelayed(tickRunnable, 1000)
+        act.main.postDelayed(tickRunnable, if (lyricsOn) 250 else 1000)
+    }
+
+    private fun showLyrics(p: PlayerService?) {
+        list.visibility = View.GONE
+        message.maxLines = 14
+        message.movementMethod = android.text.method.ScrollingMovementMethod()
+        back.visibility = View.GONE
+        val s = p?.queue?.current
+        if (s != lyricsFor) {
+            lyricsFor = s
+            val f = s?.let { p.offbeatId(it) }?.let { lyricsFile(File(act.filesDir, "lyrics"), it) }
+            lyrics = f?.readText()?.let { if (f.extension == "lrc") Lrc.parse(it) else Lrc.plain(it) }
+        }
+        val l = lyrics ?: return run { message.text = "No lyrics. Wi-Fi sync brings the lyrics offbeat has for the songs it copies." }
+        val at = l.lineAt(p?.positionMs ?: 0)
+        val from = if (l.timed) maxOf(0, at - 2) else 0  // timed: the lines around the one being sung
+        message.text = l.lines.withIndex().drop(from).take(if (l.timed) 12 else l.lines.size)
+            .joinToString("\n") { (i, line) -> (if (i == at) "▶ " else "") + line.text }
     }
 
     private fun svc(f: (PlayerService) -> Unit) { PlayerService.instance?.let(f) }

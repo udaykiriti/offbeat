@@ -1,5 +1,7 @@
 #include "app/party.h"
 
+#include "lyrics/lyrics.h"
+
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -416,6 +418,7 @@ Party::Reply Party::phone(const QByteArray& method, const QByteArray& path, cons
         if (get && path == "/api/cover") return cover(query);
         if (get && path == "/api/sync/catalog") return sync_catalog();
         if (get && path == "/api/sync/file") return sync_file(query, headers);
+        if (get && path == "/api/sync/lyrics") return sync_lyrics(query);
         if (!get && path == "/api/history") return history(body);
         if (get && path == "/api/likes") {
             QJsonArray ids;
@@ -580,14 +583,17 @@ Party::Reply Party::sync_catalog() const {
 }
 
 // By library id only, and only a song of the catalog: never a path from the request.
-Party::Reply Party::sync_file(const QByteArray& query, const QHash<QByteArray, QByteArray>& headers) const {
+std::optional<Track> Party::sync_track(const QByteArray& query) const {
     bool number = false;
     const TrackId id = QUrlQuery(QString::fromUtf8(query)).queryItemValue("id").toLongLong(&number);
-    const std::vector<SyncList> lists = sync_lists();
-    const Track* track = nullptr;
-    for (const SyncList& l : lists)
+    for (const SyncList& l : sync_lists())
         for (const Track& t : l.tracks)
-            if (number && t.id == id) track = &t;
+            if (number && t.id == id) return t;
+    return std::nullopt;
+}
+
+Party::Reply Party::sync_file(const QByteArray& query, const QHash<QByteArray, QByteArray>& headers) const {
+    const std::optional<Track> track = sync_track(query);
     if (!track) return error(404, "No such song");
     auto file = std::make_shared<QFile>(file_name(track->path));
     if (!file->open(QIODevice::ReadOnly)) return error(404, "No such song");
@@ -609,6 +615,25 @@ Party::Reply Party::sync_file(const QByteArray& query, const QHash<QByteArray, Q
     }
     r.length = size - file->pos();
     r.file = std::move(file);
+    return r;
+}
+
+// What the lyrics view here would show: timed lines written back as LRC (offset already applied), else plain lines.
+Party::Reply Party::sync_lyrics(const QByteArray& query) const {
+    const std::optional<Track> track = sync_track(query);
+    if (!track) return error(404, "No such song");
+    const Lyrics lyrics = find_lyrics(track->path);
+    if (lyrics.lines.empty()) return error(404, "No lyrics");
+    QByteArray text;
+    for (const LyricLine& l : lyrics.lines) {
+        if (lyrics.synced) {
+            const int cs = static_cast<int>(l.at * 100 + 0.5);
+            text += QString::asprintf("[%02d:%02d.%02d]", cs / 6000, cs / 100 % 60, cs % 100).toLatin1();
+        }
+        text += QByteArray::fromStdString(l.text) + '\n';
+    }
+    Reply r{200, text, "text/plain; charset=utf-8"};
+    r.headers = lyrics.synced ? "X-Lyrics: timed\r\n" : "X-Lyrics: plain\r\n";
     return r;
 }
 
