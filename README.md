@@ -57,6 +57,14 @@ again.
 
 The phone app remote-controls offbeat, copies songs over Wi-Fi and plays them on the go. See [android/README.md](android/README.md).
 
+| Home | Now playing | Album |
+|:---:|:---:|:---:|
+| <img src="docs/android-home.png" width="240" alt="Home with shelves of recently and most played songs"> | <img src="docs/android-now-playing.png" width="240" alt="Now playing with a large cover"> | <img src="docs/android-album.png" width="240" alt="An album page"> |
+| **Lyrics** | **Remote** | **Sync** |
+| <img src="docs/android-lyrics.png" width="240" alt="Synced lyrics following the song"> | <img src="docs/android-remote.png" width="240" alt="Controlling offbeat on the computer"> | <img src="docs/android-sync.png" width="240" alt="Choosing playlists to copy over Wi-Fi"> |
+
+Songs, artists, covers and computer names in the pictures are made up.
+
 ## Formats
 
 | Format | Needs |
