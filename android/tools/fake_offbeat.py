@@ -11,7 +11,7 @@ reaches it at 10.0.2.2:<port> ("Enter address instead" while pairing). The pairi
 
 Never point --music at real music you care about: the files are only read, but this is a test tool.
 """
-import argparse, hashlib, json, math, os, random, re, secrets, struct, subprocess, sys, tempfile, threading, time, wave, zlib
+import argparse, base64, hashlib, json, math, os, random, re, secrets, struct, subprocess, sys, tempfile, threading, time, wave, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -92,7 +92,7 @@ class Fake:
     def __init__(self, songs):
         self.songs = {s["id"]: s for s in songs}
         ids = list(self.songs)
-        self.lock = threading.Lock()
+        self.lock = threading.Condition()  # notify_all when rev changes: long polls wake
         # Pairings survive a restart, so the app need not pair again after each change to this file.
         self.token_file = os.path.join(tempfile.gettempdir(), "fake-offbeat-tokens.txt")
         self.tokens = set(open(self.token_file).read().split()) if os.path.exists(self.token_file) else set()
@@ -127,6 +127,7 @@ class Fake:
         self.pos_ms = self.position() if pos is None else pos
         self.at = time.monotonic()
         self.rev += 1
+        self.lock.notify_all()
 
     def cmd(self, c, v):
         if c in ("play", "pause", "toggle"):
@@ -196,7 +197,8 @@ def handler(fake):
         def route(self, method):
             u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; p = u.path
             with fake.lock:
-                if (method, p) == ("GET", "/api/hello"): return self.send(200, {"app": "offbeat", "version": "0.3.0", "api": 1})
+                if (method, p) == ("GET", "/api/hello"):
+                    return self.send(200, {"app": "offbeat", "version": "0.3.0", "api": 1, "features": ["wait", "etag", "digest", "sent_at"]})
                 if (method, p) == ("POST", "/api/pair"):
                     b = self.body() or {}
                     if b.get("code") != CODE: return self.err(401, "wrong code")
@@ -207,7 +209,10 @@ def handler(fake):
                 if (method, p) == ("POST", "/api/unpair"):
                     fake.tokens.discard(self.headers["Authorization"][7:]); fake.save_tokens(); return self.send(200, {"ok": True})
                 if (method, p) == ("GET", "/api/remote/state"):
-                    if q.get("since") == str(fake.rev): return self.send(200, {"changed": False})
+                    if q.get("since") == str(fake.rev):
+                        # Long poll, as offbeat: hold until rev changes or `wait` seconds passed.
+                        fake.lock.wait_for(lambda: q.get("since") != str(fake.rev), timeout=min(30, max(0, int(q.get("wait", "0") or 0))))
+                        if q.get("since") == str(fake.rev): return self.send(200, {"changed": False})
                     return self.send(200, fake.state())
                 if (method, p) == ("POST", "/api/remote/cmd"):
                     b = self.body()
@@ -222,11 +227,18 @@ def handler(fake):
                 if (method, p) == ("GET", "/api/cover"):
                     s = fake.songs.get(int(q.get("id", "0") or 0))
                     if s is None: return self.err(404, "no such song")
-                    return self.send(200, png(s["artist"] + s["album"], min(512, max(16, int(q.get("size", "256"))))), "image/png")
+                    etag = '"%s-%s"' % (hashlib.sha1((s["artist"] + s["album"]).encode()).hexdigest()[:24], q.get("size", "256"))
+                    head = [("ETag", etag), ("Cache-Control", "private, no-cache")]
+                    if self.headers.get("If-None-Match") == etag: return self.send(304, b"", "image/png", head)
+                    return self.send(200, png(s["artist"] + s["album"], min(512, max(16, int(q.get("size", "256"))))), "image/png", head)
                 if (method, p) == ("GET", "/api/sync/catalog"):
                     ids = set(fake.liked).union(*(l["ids"] for l in fake.playlists))
-                    songs = [{k: v for k, v in fake.songs[i].items() if k != "full"} for i in sorted(ids)]
-                    return self.send(200, {"playlists": fake.playlists, "liked": fake.liked, "songs": songs})
+                    songs = [{k: v for k, v in fake.songs[i].items() if k not in ("full", "sha")} for i in sorted(ids)]
+                    body = json.dumps({"playlists": fake.playlists, "liked": fake.liked, "songs": songs}).encode()
+                    etag = '"%s"' % hashlib.sha1(body).hexdigest()[:32]
+                    head = [("ETag", etag), ("Cache-Control", "private, no-cache")]
+                    if self.headers.get("If-None-Match") == etag: return self.send(304, b"", headers=head)
+                    return self.send(200, body, headers=head)
                 if (method, p) == ("GET", "/api/sync/file"): return self.file(fake.songs.get(int(q.get("id", "0") or 0)))
                 if (method, p) == ("GET", "/api/sync/lyrics"):
                     s = fake.songs.get(int(q.get("id", "0") or 0))
@@ -249,6 +261,9 @@ def handler(fake):
                 if start >= size: return self.send(416, b"", headers=[("Content-Range", "bytes */%d" % size)])
             self.send_response(206 if start else 200)
             self.send_header("Content-Type", "application/octet-stream"); self.send_header("ETag", etag)
+            if "sha" not in s:
+                with open(s["full"], "rb") as f: s["sha"] = "sha-256=:%s:" % base64.b64encode(hashlib.sha256(f.read()).digest()).decode()
+            self.send_header("Repr-Digest", s["sha"])
             self.send_header("Content-Length", str(size - start))
             if start: self.send_header("Content-Range", "bytes %d-%d/%d" % (start, size - 1, size))
             self.end_headers()
@@ -276,16 +291,28 @@ def self_test(fake):
     assert call("/api/remote/state")[0] == 401
     st = json.loads(call("/api/remote/state", token=t)[1])
     assert json.loads(call("/api/remote/state?since=%d" % st["rev"], token=t)[1]) == {"changed": False}
+    t0 = time.monotonic()
+    assert json.loads(call("/api/remote/state?since=%d&wait=1" % st["rev"], token=t)[1]) == {"changed": False} and time.monotonic() - t0 >= 0.9
+    threading.Timer(0.3, lambda: call("/api/remote/cmd", {"cmd": "volume", "value": 0.5}, t)).start()
+    t0 = time.monotonic()
+    woke = json.loads(call("/api/remote/state?since=%d&wait=10" % st["rev"], token=t)[1])
+    assert woke["rev"] == st["rev"] + 1 and time.monotonic() - t0 < 3
+    st = woke
     assert call("/api/remote/cmd", {"cmd": "toggle"}, t)[0] == 200
     assert json.loads(call("/api/remote/state", token=t)[1])["rev"] == st["rev"] + 1
     assert call("/api/remote/cmd", {"cmd": "queue_remove", "value": 999}, t)[0] == 400
     assert call("/api/remote/cmd", {"cmd": "repeat", "value": "sometimes"}, t)[0] == 400
     assert json.loads(call("/api/remote/search?q=" + st["track"]["title"].split()[0], token=t)[1])["results"]
     assert call("/api/cover?id=%d&size=32" % st["track"]["id"], token=t)[1].startswith(b"\x89PNG")
-    cat = json.loads(call("/api/sync/catalog", token=t)[1])
+    code, raw, h = call("/api/sync/catalog", token=t)
+    cat = json.loads(raw)
+    assert call("/api/sync/catalog", token=t, headers={"If-None-Match": h["ETag"]})[0] == 304
+    code, _, ch = call("/api/cover?id=%d&size=32" % st["track"]["id"], token=t)
+    assert call("/api/cover?id=%d&size=32" % st["track"]["id"], token=t, headers={"If-None-Match": ch["ETag"]})[0] == 304
     s = cat["songs"][0]
     code, whole, h = call("/api/sync/file?id=%d" % s["id"], token=t)
     assert code == 200 and len(whole) == s["size"]
+    assert h["Repr-Digest"] == "sha-256=:%s:" % base64.b64encode(hashlib.sha256(whole).digest()).decode()
     code, part, h = call("/api/sync/file?id=%d" % s["id"], token=t, headers={"Range": "bytes=10-", "If-Range": h["ETag"]})
     assert code == 206 and part == whole[10:] and h["Content-Range"] == "bytes 10-%d/%d" % (s["size"] - 1, s["size"])
     assert call("/api/sync/file?id=%d" % s["id"], token=t, headers={"Range": "bytes=10-", "If-Range": '"0-0"'})[0] == 200
