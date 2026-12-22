@@ -32,7 +32,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
@@ -177,84 +179,6 @@ fun ToggleButton(on: Boolean, onClick: () -> Unit, enabled: Boolean = true, cont
         enabled = enabled, content = content)
 }
 
-/** What plays, its controls and volume: the same for offbeat (Remote) and this phone (Player). Two panes when wide. */
-@Suppress("DEPRECATION")  // shortcut: the value-based Slider; the SliderState one needs its state hoisted out of here
-@Composable
-fun NowPlaying(
-    cover: @Composable (Modifier) -> Unit,
-    title: String,
-    subtitle: String,
-    posMs: Long,
-    durMs: Long,
-    playing: Boolean,
-    shuffle: Boolean,
-    repeat: String,
-    volume: Float?,
-    onSeek: (Long) -> Unit,
-    onToggle: () -> Unit,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onShuffle: () -> Unit,
-    onRepeat: () -> Unit,
-    onVolume: (Float) -> Unit,
-    extra: @Composable RowScope.() -> Unit = {},
-) {
-    var seeking by remember { mutableStateOf<Float?>(null) }
-    var turning by remember { mutableStateOf<Float?>(null) }
-    val on = MaterialTheme.colorScheme.primary
-    val off = MaterialTheme.colorScheme.onSurfaceVariant
-    val controls: @Composable ColumnScope.() -> Unit = {
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = off,
-            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.size(Space.m))
-        val shown = seeking ?: posMs.coerceAtMost(durMs).toFloat()
-        val position = stringResource(R.string.position)
-        val at = stringResource(R.string.time_of, timeText(shown.toLong()), timeText(durMs))
-        Slider(shown, { seeking = it }, Modifier.fillMaxWidth().semantics { contentDescription = position; stateDescription = at },
-            valueRange = 0f..durMs.coerceAtLeast(1).toFloat(), enabled = durMs > 0,
-            onValueChangeFinished = { seeking?.let { onSeek(it.toLong()) }; seeking = null })
-        Row(Modifier.fillMaxWidth()) {
-            Text(timeText(shown.toLong()), style = MaterialTheme.typography.labelMedium, color = off)
-            Spacer(Modifier.weight(1f))
-            Text(timeText(durMs), style = MaterialTheme.typography.labelMedium, color = off)
-        }
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-            ToggleButton(shuffle, onShuffle) {
-                Icon(Ic.Shuffle, stringResource(if (shuffle) R.string.shuffle_on else R.string.shuffle_off), tint = if (shuffle) on else off)
-            }
-            IconButton(onPrev, Modifier.size(56.dp)) { Icon(Ic.Previous, stringResource(R.string.previous), Modifier.size(36.dp)) }
-            FilledIconButton(onToggle, Modifier.size(76.dp)) { PlayPauseIcon(playing, Modifier.size(40.dp)) }
-            IconButton(onNext, Modifier.size(56.dp)) { Icon(Ic.Next, stringResource(R.string.next), Modifier.size(36.dp)) }
-            ToggleButton(repeat != "off", onRepeat) {
-                Icon(if (repeat == "one") Ic.RepeatOne else Ic.Repeat,
-                    stringResource(when (repeat) { "one" -> R.string.repeat_one; "all" -> R.string.repeat_all; else -> R.string.repeat_off }),
-                    tint = if (repeat == "off") off else on)
-            }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (volume != null) {
-                Icon(Ic.Volume, null, tint = off)
-                val vol = stringResource(R.string.volume)
-                Slider(turning ?: volume, { turning = it }, Modifier.weight(1f).padding(horizontal = Space.s)
-                    .semantics { contentDescription = vol }, onValueChangeFinished = { turning?.let(onVolume); turning = null })
-            } else Spacer(Modifier.weight(1f))
-            extra()
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth >= 600.dp) Row(Modifier.fillMaxWidth().padding(horizontal = Space.l), Arrangement.spacedBy(Space.xl), Alignment.CenterVertically) {
-            Box(Modifier.weight(1f), Alignment.Center) { cover(Modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1f)) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, content = controls)
-        } else Column(Modifier.fillMaxWidth().padding(horizontal = Space.l), horizontalAlignment = Alignment.CenterHorizontally) {
-            cover(Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1f))
-            Spacer(Modifier.size(20.dp))
-            controls()
-        }
-    }
-}
-
 /** A friendly card with an icon, a few words and a button or two. */
 @Composable
 fun InfoCard(icon: ImageVector, title: String, text: String, modifier: Modifier = Modifier, buttons: @Composable RowScope.() -> Unit = {}) {
@@ -268,16 +192,18 @@ fun InfoCard(icon: ImageVector, title: String, text: String, modifier: Modifier 
     }
 }
 
-/** Nothing to show: an icon in a soft circle, one line, and the thing to do about it. */
+/** Nothing to show: an icon in a soft circle, an optional [title], one line, and the thing to do about it. */
 @Composable
-fun EmptyState(icon: ImageVector, text: String, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}) {
+fun EmptyState(icon: ImageVector, text: String, modifier: Modifier = Modifier, title: String? = null, action: String? = null,
+               onAction: () -> Unit = {}) {
     Column(modifier.fillMaxWidth().padding(Space.xl), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Space.m)) {
-        Surface(Modifier.size(72.dp), RoundedCornerShape(36.dp), MaterialTheme.colorScheme.secondaryContainer) {
-            Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary) }
+        Surface(Modifier.size(88.dp), CircleShape, MaterialTheme.colorScheme.primaryContainer) {
+            Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary) }
         }
+        if (title != null) Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Text(text, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (action != null) Button(onAction) { Text(action) }
+        if (action != null) Button(onAction, Modifier.heightIn(min = 48.dp)) { Text(action) }
     }
 }
 
@@ -296,9 +222,8 @@ fun NetProblem.words(): Int = when (this) {
 /** What went wrong, and Retry. */
 @Composable
 fun ProblemCard(problem: NetProblem, onRetry: () -> Unit) {
-    InfoCard(Ic.Computer, stringResource(R.string.cant_reach), stringResource(problem.words())) {
-        Button(onRetry) { Text(stringResource(R.string.retry)) }
-    }
+    EmptyState(if (problem == NetProblem.OFF_WIFI) Ic.WifiOff else Ic.Computer, stringResource(problem.words()),
+        Modifier.padding(top = Space.xl), title = stringResource(R.string.cant_reach), action = stringResource(R.string.retry), onAction = onRetry)
 }
 
 /** A gently pulsing block standing in for something still loading; still when animations are off. */

@@ -1,0 +1,268 @@
+package io.github.udaykiriti.offbeat.remote.player
+
+import android.media.AudioManager
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import io.github.udaykiriti.offbeat.remote.*
+import io.github.udaykiriti.offbeat.remote.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.math.roundToInt
+
+/**
+ * Above the bottom bar while a song is loaded: a floating card in the cover's colour with a thin progress line. A tap
+ * or a swipe up opens the full player, whose cover grows out of this one's.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun MiniPlayer(snap: Snap, image: ImageBitmap?, tint: Color?, shared: SharedTransitionScope, visible: AnimatedVisibilityScope, onOpen: () -> Unit) {
+    val s = snap.song ?: return
+    val haptic = LocalHapticFeedback.current
+    val base = MaterialTheme.colorScheme.surfaceContainerHigh
+    val bg = tint?.let { Color(mix(base.toArgb(), it.toArgb(), 0.22)) } ?: base
+    with(shared) {
+        Surface(color = bg, shape = RoundedCornerShape(16.dp), shadowElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s, vertical = Space.xs)
+                .sharedBounds(rememberSharedContentState("player"), visible)
+                .pointerInput(Unit) {
+                    var dy = 0f
+                    detectVerticalDragGestures(onDragStart = { dy = 0f }, onDragEnd = { if (dy < -24.dp.toPx()) onOpen() }) { c, d -> c.consume(); dy += d }
+                }
+                .clickable(onClickLabel = stringResource(R.string.open_player), onClick = onOpen)) {
+            Column {
+                Row(Modifier.padding(start = Space.s, end = Space.xs, top = Space.s, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Cover(image, Modifier.size(44.dp).sharedElement(rememberSharedContentState("cover"), visible), 10.dp)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (s.artist.isNotEmpty()) Text(s.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton({ haptic.performHapticFeedback(HapticFeedbackType.ContextClick); PlayerService.instance?.toggle() }) {
+                        PlayPauseIcon(snap.playing)
+                    }
+                    IconButton({ haptic.performHapticFeedback(HapticFeedbackType.ContextClick); PlayerService.instance?.skip(true) }) {
+                        Icon(Ic.Next, stringResource(R.string.next))
+                    }
+                }
+                val f = if (snap.durMs > 0) (snap.posMs.toFloat() / snap.durMs).coerceIn(0f, 1f) else 0f
+                Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))) {
+                    Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+    }
+}
+
+/**
+ * The full player for this phone: the shared hero with the heart, lyrics and the queue as sheets. Swipe down (or
+ * Back, which the predictive gesture previews) to fold it into the mini player again.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: SharedTransitionScope, visible: AnimatedVisibilityScope, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val audio = remember { ctx.getSystemService(AudioManager::class.java) }
+    val likes = remember { Likes(ctx) }
+    val haptic = LocalHapticFeedback.current
+    val s = snap.song
+    var liked by remember(s) { mutableStateOf(s != null && likes.has(s)) }
+    var lyricsOpen by rememberSaveable { mutableStateOf(false) }
+    var queueOpen by rememberSaveable { mutableStateOf(false) }
+    val lyrics by produceState<Lrc?>(null, s) {
+        value = s?.let { song ->
+            io {
+                val f = offbeatId(ctx, song)?.let { lyricsFile(File(ctx.filesDir, "lyrics"), it) }
+                f?.readText()?.let { if (f.extension == "lrc") Lrc.parse(it) else Lrc.plain(it) }
+            }.getOrNull()
+        }
+    }
+    fun svc(f: (PlayerService) -> Unit) { PlayerService.instance?.let(f) }
+    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    val drag = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var back by remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler { events ->
+        try { events.collect { back = it.progress }; onClose() } catch (e: CancellationException) { back = 0f; throw e }
+    }
+
+    with(shared) {
+        Surface(Modifier.fillMaxSize()
+            .offset { IntOffset(0, drag.value.roundToInt()) }
+            .graphicsLayer { val k = 1f - back * 0.08f; scaleX = k; scaleY = k; translationY = back * 64.dp.toPx() }
+            .sharedBounds(rememberSharedContentState("player"), visible)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = { scope.launch { if (drag.value > 120.dp.toPx()) onClose() else drag.animateTo(0f) } },
+                    onDragCancel = { scope.launch { drag.animateTo(0f) } },
+                ) { c, dy -> c.consume(); scope.launch { drag.snapTo((drag.value + dy).coerceAtLeast(0f)) } }
+            }) {
+            NowPlaying(
+                art = { m -> Cover(image, m.sharedElement(rememberSharedContentState("cover"), visible), 20.dp) },
+                tint = tint,
+                top = {
+                    IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.close_player)) }
+                    Box(Modifier.weight(1f), Alignment.Center) { SourceChip(stringResource(R.string.playing_here), Ic.Note) }
+                    Spacer(Modifier.width(48.dp))
+                },
+                title = s?.title ?: stringResource(R.string.nothing_playing), subtitle = s?.let(::subtitle) ?: "",
+                posMs = snap.posMs, durMs = snap.durMs, playing = snap.playing,
+                shuffle = snap.shuffle, repeat = snap.repeat.name.lowercase(),
+                volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max.coerceAtLeast(1),
+                onSeek = { ms -> svc { it.seek(ms) } }, onToggle = { svc { it.toggle() } },
+                onPrev = { svc { it.skip(false) } }, onNext = { svc { it.skip(true) } },
+                onShuffle = { svc { it.setShuffle(!it.queue.shuffle) } },
+                onRepeat = { svc { it.setRepeat(PlayQueue.Repeat.entries[(it.queue.repeat.ordinal + 1) % 3]) } },
+                onVolume = { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (it * max).roundToInt(), 0) },
+                onArtTap = { lyricsOpen = true },
+                titleAction = {
+                    IconButton({
+                        haptic.performHapticFeedback(if (liked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
+                        svc { it.toggleLike() }; liked = !liked
+                    }, enabled = s != null) {
+                        Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, stringResource(if (liked) R.string.unlike else R.string.like),
+                            tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                actions = {
+                    SheetButton(Ic.Lyrics, R.string.lyrics) { lyricsOpen = true }
+                    SheetButton(Ic.QueueMusic, R.string.up_next) { queueOpen = true }
+                },
+            )
+        }
+    }
+    if (lyricsOpen) LyricsSheet(lyrics, s, image, tint, snap.posMs, { lyricsOpen = false }) { ms -> svc { it.seek(ms) } }
+    if (queueOpen) PhoneQueueSheet(snap) { queueOpen = false }
+}
+
+/** A labelled button that opens a sheet (lyrics, up next, search). */
+@Composable
+fun SheetButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Int, onClick: () -> Unit) {
+    androidx.compose.material3.TextButton(onClick, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
+        Icon(icon, null, Modifier.size(20.dp))
+        Spacer(Modifier.width(Space.s))
+        Text(stringResource(label))
+    }
+}
+
+/** What comes next on this phone; a tap plays that song. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhoneQueueSheet(snap: Snap, onClose: () -> Unit) {
+    val p = PlayerService.instance
+    val next = remember(snap.song, snap.shuffle) { p?.queue?.upcoming().orEmpty() }
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
+        QueueHeader(pluralStringResource(R.plurals.songs, next.size, next.size))
+        snap.song?.let { s ->
+            Text(stringResource(R.string.now_playing), Modifier.padding(horizontal = Space.m, vertical = Space.xs),
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            SongRow(s, true) {}
+        }
+        if (next.isEmpty()) EmptyState(Ic.QueueMusic, stringResource(R.string.empty_up_next))
+        LazyColumn(contentPadding = PaddingValues(bottom = Space.l)) {
+            itemsIndexed(next, key = { i, s -> "$i-${s.id}" }) { i, s -> SongRow(s, false, Modifier.animateItem()) { p?.jump(i) } }
+        }
+    }
+}
+
+@Composable
+fun QueueHeader(count: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s), verticalAlignment = Alignment.Bottom) {
+        Text(stringResource(R.string.up_next), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        Text(count, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * Lyrics as a sheet over the player: timed ones large, the line sung bright and kept a third down the sheet, the
+ * others dimmed; a tap on a line seeks there. Plain lyrics scroll by hand.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LyricsSheet(lrc: Lrc?, s: Song?, image: ImageBitmap?, tint: Color?, posMs: Long, onClose: () -> Unit, onSeek: (Long) -> Unit) {
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = tintColor(tint, 0.3f)) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.padding(horizontal = Space.m, vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
+                Cover(image, Modifier.size(48.dp), 8.dp)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(s?.title ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s?.artist ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+            if (lrc == null || lrc.lines.isEmpty()) {
+                EmptyState(Ic.Lyrics, stringResource(R.string.empty_lyrics), Modifier.padding(top = Space.xl))
+                return@Column
+            }
+            val at = lrc.lineAt(posMs)
+            val list = rememberLazyListState()
+            val motion = LocalMotion.current
+            LaunchedEffect(at) {
+                if (at < 0) return@LaunchedEffect
+                val third = -list.layoutInfo.viewportSize.height / 3
+                if (motion) list.animateScrollToItem(at, third) else list.scrollToItem(at, third)
+            }
+            val faint = LocalFaint.current
+            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(horizontal = Space.l, vertical = 160.dp),
+                verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                itemsIndexed(lrc.lines) { i, line ->
+                    val now = i == at
+                    val color by androidx.compose.animation.animateColorAsState(
+                        if (!lrc.timed) MaterialTheme.colorScheme.onSurface else if (now) MaterialTheme.colorScheme.onSurface else faint, label = "line")
+                    Text(line.text.ifEmpty { "♪" },
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).then(if (lrc.timed) Modifier.clickable { onSeek(line.ms) } else Modifier),
+                        style = if (lrc.timed) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (lrc.timed) FontWeight.Bold else null, color = color, textAlign = TextAlign.Start)
+                }
+            }
+        }
+    }
+}

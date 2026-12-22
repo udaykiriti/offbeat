@@ -201,3 +201,20 @@ press and toggles tick. Every word is in `strings.xml`; the seek bar, code boxes
 History and queue files are written off the main thread, and debug builds run strict mode. Tests: `./gradlew
 testDebugUnitTest` (every role of the theme table, contrast for every accent and mode, the cover pick, settings
 and onboarding, the saved queue, network errors).
+
+## Phone app: redesigned
+The phone app looks and feels like a music player now. Four tabs: Home, Library, Remote and Sync. Home has Shuffle
+all and Liked songs up top, then Recently played, Most played, albums, artists and playlists as shelves; plays are
+counted on the phone for that. Library has Songs with an A to Z bar, a grid of albums, round artists, playlists as
+cover mosaics and Liked; album, artist and playlist pages have a big cover that shrinks as you scroll, Play and
+Shuffle, and numbered songs with their lengths. Search finds songs, albums and artists on the phone. Now playing
+has the cover large over its own colour, a thin seek bar, big controls, the heart by the title and long titles that
+glide: swipe the cover for the next or previous song, tap it for lyrics, swipe down to close. Lyrics and the queue
+are sheets; lyrics are large with the sung line bright and the others dim, and a song in the queue plays on a tap.
+The mini player floats in the cover's colour with a thin progress line and opens with a tap or a swipe up. The
+Remote shows the computer's song in the same layout with "Playing on <computer>", the queue and search as sheets.
+Sync lists the playlists with their covers, songs and size and a switch each, a progress card while it copies and
+what it did after. Back previews where it goes on Android 14 and later. One type scale, a 4 dp grid, haptics on
+the main buttons, and no motion when animations are off. `android/tools/fake_offbeat.py` stands in for offbeat for
+design work in the emulator. Tests: `./gradlew testDebugUnitTest` (play counts, recently and most played, the queue
+coming up and jumping in it, and everything before); `python3 android/tools/fake_offbeat.py --self-test`.

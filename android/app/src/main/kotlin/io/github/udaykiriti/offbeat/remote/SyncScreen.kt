@@ -8,7 +8,17 @@ import android.os.Build
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,14 +36,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,9 +61,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 
 /** Feature 12: tick Liked songs and playlists, then "Sync now" copies them into the phone's Music/ folder. */
@@ -135,7 +140,7 @@ fun SyncScreen(link: Link, onForget: (String) -> Unit) {
         )
     }
 
-    Screen(stringResource(R.string.sync_title), actions = {
+    Screen(stringResource(R.string.tab_sync), actions = {
         IconButton({ reload++ }) { Icon(Icons.Filled.Refresh, stringResource(R.string.reload_lists)) }
     }) {
         val c = catalog
@@ -146,62 +151,102 @@ fun SyncScreen(link: Link, onForget: (String) -> Unit) {
         }
         val picked = c?.lists.orEmpty().filter { it.name in chosen }.flatMap { it.ids }.toSet().mapNotNull { c?.songs?.get(it) }
         PullToRefreshBox(loading && c != null, { reload++ }, Modifier.weight(1f)) {
-            LazyColumn(contentPadding = PaddingValues(Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Space.m)) {
                 item {
-                    Text(stringResource(R.string.sync_explain), style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SourceChip(stringResource(R.string.sync_from, link.host.ifEmpty { stringResource(R.string.app_name) }), Ic.Computer,
+                        Modifier.padding(horizontal = Space.m, vertical = Space.xs))
                 }
-                if (running) item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                        Column(Modifier.padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                            Text(stringResource(R.string.syncing), style = MaterialTheme.typography.titleMedium)
-                            Text(line)
-                            val p = progress
-                            if (p != null) LinearProgressIndicator({ p }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
-                            OutlinedButton({ ctx.startService(Intent(ctx, SyncService::class.java).setAction(SyncService.CANCEL)) },
-                                Modifier.align(Alignment.End)) { Text(stringResource(R.string.cancel)) }
+                item {
+                    AnimatedContent(when { running -> 0; line.isNotEmpty() -> 1; synced == false && c != null -> 2; else -> 3 }, label = "status") { k ->
+                        when (k) {
+                            0 -> ProgressCard(line, progress) { ctx.startService(Intent(ctx, SyncService::class.java).setAction(SyncService.CANCEL)) }
+                            1 -> DoneCard(line)
+                            2 -> Text(stringResource(R.string.empty_synced), Modifier.padding(horizontal = Space.m, vertical = Space.s),
+                                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            else -> Spacer(Modifier.height(1.dp))
                         }
                     }
-                } else if (line.isNotEmpty()) item {
-                    Card { Text(line, Modifier.padding(Space.m)) }
-                } else if (synced == false && c != null) item {
-                    EmptyState(Ic.Sync, stringResource(R.string.empty_synced))
                 }
-                if (message.isNotEmpty()) item { Text(message, color = MaterialTheme.colorScheme.error) }
-                if (pr != null) item { Text(stringResource(pr.words()), color = MaterialTheme.colorScheme.error) }
+                if (message.isNotEmpty()) item { Text(message, Modifier.padding(horizontal = Space.m), color = MaterialTheme.colorScheme.error) }
+                if (pr != null) item { Text(stringResource(pr.words()), Modifier.padding(horizontal = Space.m), color = MaterialTheme.colorScheme.error) }
+                item { SectionHeader(stringResource(R.string.sync_choose)) }
                 if (c == null) item { PlaceholderRows(4) }
                 items(c?.lists.orEmpty(), key = { it.name }) { l ->
                     val on = l.name in chosen
                     val bytes = l.ids.toSet().sumOf { c?.songs?.get(it)?.size ?: 0L }
                     val name = if (l.name == LIKED) stringResource(R.string.liked_songs) else l.name
-                    Card(
-                        onClick = {
+                    Row(Modifier.animateItem().fillMaxWidth()
+                        .toggleable(on, role = Role.Switch) {
                             haptic.performHapticFeedback(if (on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
                             chosen = if (on) chosen - l.name else chosen + l.name
-                        },
-                        modifier = Modifier.animateItem().semantics { toggleableState = ToggleableState(on) },
-                        colors = if (on) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else CardDefaults.cardColors(),
-                    ) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = Space.m, vertical = Space.s),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                            Icon(if (l.name == LIKED) Icons.Filled.Favorite else Ic.QueueMusic, null, tint = MaterialTheme.colorScheme.primary)
-                            Column(Modifier.weight(1f)) {
-                                Text(name, style = MaterialTheme.typography.titleMedium)
-                                Text(stringResource(R.string.count_and_size, pluralStringResource(R.plurals.songs, l.ids.size, l.ids.size),
-                                    Formatter.formatShortFileSize(ctx, bytes)),
-                                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Checkbox(on, null)  // the whole card toggles; this only shows it
                         }
+                        .padding(horizontal = Space.m, vertical = Space.s),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                        if (l.name == LIKED) Mosaic(emptyList(), Modifier.size(64.dp), 12.dp, Icons.Filled.Favorite)
+                        else {
+                            val firsts = remember(l, c) { l.ids.mapNotNull { c?.songs?.get(it) }.distinctBy { it.album to it.artist }.take(4)
+                                .let { if (it.size < 4) it.take(1) else it } }
+                            Mosaic(firsts.map { remoteCover(link.client, it.id, 128) }, Modifier.size(64.dp), 12.dp)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.count_and_size, pluralStringResource(R.plurals.songs, l.ids.size, l.ids.size),
+                                Formatter.formatShortFileSize(ctx, bytes)),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(on, null)  // the whole row toggles; this only shows it
+                    }
+                }
+                item {
+                    Row(Modifier.padding(Space.m), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Filled.Info, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.sync_explain), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
-        Button(::syncNow, Modifier.fillMaxWidth().padding(Space.m).heightIn(min = 56.dp), enabled = !running && picked.isNotEmpty()) {
+        Button({ haptic.performHapticFeedback(HapticFeedbackType.Confirm); syncNow() },
+            Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s).heightIn(min = 56.dp), enabled = !running && picked.isNotEmpty()) {
             Icon(Ic.Sync, null)
             Spacer(Modifier.size(Space.s))
             Text(if (picked.isEmpty()) stringResource(R.string.sync_now) else stringResource(R.string.sync_now_count,
                 pluralStringResource(R.plurals.songs, picked.size, picked.size), Formatter.formatShortFileSize(ctx, picked.sumOf { it.size })))
+        }
+    }
+}
+
+/** While sync runs: how far, what it does now, a thick bar and Cancel. */
+@Composable
+private fun ProgressCard(line: String, progress: Float?, onCancel: () -> Unit) {
+    Surface(Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.primaryContainer) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.syncing), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                if (progress != null) Text(stringResource(R.string.percent, (progress * 100).toInt()), style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+            val bar = Modifier.fillMaxWidth().height(8.dp)
+            if (progress != null) {
+                val shown by animateFloatAsState(progress, label = "progress")
+                LinearProgressIndicator({ shown }, bar, strokeCap = StrokeCap.Round, gapSize = 0.dp, drawStopIndicator = {})
+            } else LinearProgressIndicator(bar, strokeCap = StrokeCap.Round)
+            Text(line, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            TextButton(onCancel, Modifier.align(Alignment.End)) { Text(stringResource(R.string.cancel)) }
+        }
+    }
+}
+
+/** After sync: what it did, in a calm card. */
+@Composable
+private fun DoneCard(line: String) {
+    Surface(Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Row(Modifier.padding(20.dp), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            Icon(Ic.Done, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+            Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                Text(stringResource(R.string.sync_last), style = MaterialTheme.typography.titleMedium)
+                Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

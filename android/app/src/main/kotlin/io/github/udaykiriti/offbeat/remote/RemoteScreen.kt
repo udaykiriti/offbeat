@@ -2,9 +2,24 @@ package io.github.udaykiriti.offbeat.remote
 
 import android.graphics.BitmapFactory
 import android.os.SystemClock
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import io.github.udaykiriti.offbeat.remote.player.QueueHeader
+import io.github.udaykiriti.offbeat.remote.player.SheetButton
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,7 +37,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -64,7 +78,7 @@ import org.json.JSONObject
 class Link(val client: Client, val host: String)
 
 @Composable
-private fun remoteCover(client: Client, id: Long?, size: Int) = rememberCover(id?.let { "r$it:$size" }) {
+fun remoteCover(client: Client, id: Long?, size: Int) = rememberCover(id?.let { "r$it:$size" }) {
     client.cover(id!!, size)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
 }
 
@@ -105,9 +119,9 @@ fun RemoteScreen(link: Link, seen: Boolean, snack: (String) -> Unit, onForget: (
     var now by remember { mutableLongStateOf(0L) }
     var problem by remember { mutableStateOf<NetProblem?>(null) }
     var searching by rememberSaveable { mutableStateOf(false) }
+    var queueOpen by rememberSaveable { mutableStateOf(false) }
     var askForget by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var refreshing by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -143,70 +157,74 @@ fun RemoteScreen(link: Link, seen: Boolean, snack: (String) -> Unit, onForget: (
         }
     }
 
-    if (searching) {
-        BackHandler { searching = false }
-        Search(client, onClose = { searching = false }, onFailed = ::failed) { cmd, t ->
-            send(cmd, t.id)
-            snack(res.getString(if (cmd == "play_id") R.string.playing_song else R.string.added_song, t.title))
-        }
-        return
-    }
-
     if (askForget) ForgetDialog(client, { askForget = false }, onForget)
 
-    Screen(if (link.host.isEmpty()) stringResource(R.string.app_name) else stringResource(R.string.offbeat_on, link.host), actions = {
-        IconButton({ searching = true }) { Icon(Icons.Filled.Search, stringResource(R.string.search_library)) }
-        Box {
-            IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.more)) }
-            DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text(stringResource(R.string.forget_menu)) }, { menu = false; askForget = true })
+    val s = state
+    val p = problem
+    if (s == null && p != null) {
+        Screen(stringResource(R.string.tab_remote)) { ProblemCard(p) { problem = null; retry++ } }
+        return
+    }
+    val t = s?.track
+    val pos = if (s == null) 0 else if (s.playing) minOf(s.durationMs, s.positionMs + now - stateAt) else s.positionMs
+    val cover = remoteCover(client, t?.id, 512)
+    val tint = rememberTint(cover)
+    val settings = LocalOpenSettings.current
+    Box(Modifier.fillMaxSize()) {
+        NowPlaying(
+            art = { m -> if (s == null) Placeholder(m) else Cover(cover, m, 20.dp) },
+            tint = tint,
+            top = {
+                Box(Modifier.weight(1f).padding(start = Space.m), Alignment.CenterStart) {
+                    SourceChip(if (link.host.isEmpty()) stringResource(R.string.app_name) else stringResource(R.string.playing_on, link.host), Ic.Computer)
+                }
+                Box {
+                    IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.more)) }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem({ Text(stringResource(R.string.forget_menu)) }, { menu = false; askForget = true })
+                    }
+                }
+                if (settings != null) IconButton(settings) { Icon(Icons.Filled.Settings, stringResource(R.string.settings)) }
+            },
+            title = t?.title ?: stringResource(if (s == null) R.string.connecting else R.string.nothing_playing),
+            subtitle = t?.let { listOf(it.artist, it.album).filter(String::isNotEmpty).joinToString(" · ") } ?: "",
+            posMs = pos, durMs = s?.durationMs ?: 0, playing = s?.playing == true,
+            shuffle = s?.shuffle == true, repeat = s?.repeat ?: "off", volume = s?.volume?.toFloat(),
+            onSeek = { send("seek", it) }, onToggle = { send("toggle") }, onPrev = { send("prev") }, onNext = { send("next") },
+            onShuffle = { s?.let { send("shuffle", !it.shuffle) } },
+            onRepeat = { s?.let { send("repeat", when (it.repeat) { "off" -> "all"; "all" -> "one"; else -> "off" }) } },
+            onVolume = { send("volume", it.toDouble()) },
+            actions = {
+                SheetButton(Icons.Filled.Search, R.string.search) { searching = true }
+                SheetButton(Ic.QueueMusic, R.string.up_next) { queueOpen = true }
+            },
+            fullScreen = false,
+        )
+        // Trouble while something is already shown: a note over the page; the polling goes on and clears it.
+        if (p != null) Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp, start = Space.m, end = Space.m),
+            RoundedCornerShape(12.dp), MaterialTheme.colorScheme.errorContainer) {
+            Text(stringResource(p.words()), Modifier.padding(horizontal = Space.m, vertical = Space.s), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+
+    if (queueOpen) ModalBottomSheet({ queueOpen = false }) {
+        val queue = s?.queue.orEmpty()
+        QueueHeader(pluralStringResource(R.plurals.songs, queue.size, queue.size))
+        if (queue.isEmpty()) EmptyState(Ic.QueueMusic, stringResource(R.string.empty_queue), action = stringResource(R.string.search)) {
+            queueOpen = false; searching = true
+        }
+        // Indices count from the first song after the current one, as offbeat's queue does.
+        LazyColumn(contentPadding = PaddingValues(bottom = Space.l)) {
+            itemsIndexed(queue, key = { i, t -> "$i-${t.id}" }) { i, t ->
+                QueueRow(client, t, i, queue.size, Modifier.animateItem()) { cmd, value -> send(cmd, value) }
             }
         }
-    }) {
-        val s = state
-        val p = problem
-        if (s == null && p != null) {
-            ProblemCard(p) { problem = null; retry++ }
-            return@Screen
-        }
-        // Pull to ask offbeat again at once, instead of waiting for the next second.
-        PullToRefreshBox(refreshing, {
-            refreshing = true
-            scope.launch { io { client.state() }.onSuccess { it?.let(::show) }.onFailure(::failed); refreshing = false }
-        }) {
-            LazyColumn(contentPadding = PaddingValues(bottom = Space.m)) {
-                if (p != null) item {
-                    Text(stringResource(p.words()), Modifier.padding(Space.m), color = MaterialTheme.colorScheme.error)
-                }
-                item {
-                    val t = s?.track
-                    val pos = if (s == null) 0 else if (s.playing) minOf(s.durationMs, s.positionMs + now - stateAt) else s.positionMs
-                    val cover = remoteCover(client, t?.id, 512)
-                    NowPlaying(
-                        cover = { if (s == null) Placeholder(it) else Cover(cover, it, 24.dp) },
-                        title = t?.title ?: stringResource(if (s == null) R.string.connecting else R.string.nothing_playing),
-                        subtitle = t?.let { listOf(it.artist, it.album).filter(String::isNotEmpty).joinToString(" · ") } ?: "",
-                        posMs = pos, durMs = s?.durationMs ?: 0, playing = s?.playing == true,
-                        shuffle = s?.shuffle == true, repeat = s?.repeat ?: "off", volume = s?.volume?.toFloat(),
-                        onSeek = { send("seek", it) }, onToggle = { send("toggle") }, onPrev = { send("prev") }, onNext = { send("next") },
-                        onShuffle = { s?.let { send("shuffle", !it.shuffle) } },
-                        onRepeat = { s?.let { send("repeat", when (it.repeat) { "off" -> "all"; "all" -> "one"; else -> "off" }) } },
-                        onVolume = { send("volume", it.toDouble()) },
-                    )
-                }
-                item {
-                    Text(stringResource(R.string.up_next), Modifier.padding(start = Space.m, top = Space.l, bottom = Space.xs),
-                        style = MaterialTheme.typography.titleLarge)
-                }
-                val queue = s?.queue.orEmpty()
-                if (s != null && queue.isEmpty()) item {
-                    EmptyState(Ic.QueueMusic, stringResource(R.string.empty_queue), action = stringResource(R.string.search)) { searching = true }
-                }
-                // Indices count from the first song after the current one, as offbeat's queue does.
-                itemsIndexed(queue, key = { i, t -> "$i-${t.id}" }) { i, t ->
-                    QueueRow(client, t, i, queue.size, Modifier.animateItem()) { cmd, value -> send(cmd, value) }
-                }
-            }
+    }
+    if (searching) ModalBottomSheet({ searching = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Search(client, onFailed = ::failed) { cmd, t ->
+            send(cmd, t.id)
+            if (cmd == "play_id") searching = false
+            snack(res.getString(if (cmd == "play_id") R.string.playing_song else R.string.added_song, t.title))
         }
     }
 }
@@ -220,6 +238,7 @@ private fun QueueRow(client: Client, t: Track, i: Int, size: Int, modifier: Modi
     ListItem(
         modifier = modifier.combinedClickable(onClickLabel = stringResource(R.string.queue_actions),
             onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); open = true }) { open = true },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { Cover(remoteCover(client, t.id, 128), Modifier.size(48.dp)) },
         headlineContent = { Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = { if (t.artist.isNotEmpty()) Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -238,10 +257,11 @@ private fun QueueRow(client: Client, t: Track, i: Int, size: Int, modifier: Modi
 }
 
 @Composable
-private fun Search(client: Client, onClose: () -> Unit, onFailed: (Throwable) -> Unit, onPick: (String, Track) -> Unit) {
+private fun Search(client: Client, onFailed: (Throwable) -> Unit, onPick: (String, Track) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Track>?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var added by remember { mutableStateOf(setOf<Long>()) }
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -250,7 +270,8 @@ private fun Search(client: Client, onClose: () -> Unit, onFailed: (Throwable) ->
         busy = true
         scope.launch { io { client.search(query) }.onSuccess { results = it }.onFailure(onFailed); busy = false }
     }
-    Screen(stringResource(R.string.search_title), back = onClose) {
+    Column(Modifier.fillMaxSize()) {
+        Text(stringResource(R.string.search_title), Modifier.padding(horizontal = Space.m, vertical = Space.s), style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = Space.m).focusRequester(focus),
             placeholder = { Text(stringResource(R.string.search_hint)) }, singleLine = true,
             leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -265,6 +286,8 @@ private fun Search(client: Client, onClose: () -> Unit, onFailed: (Throwable) ->
         LazyColumn {
             itemsIndexed(found.orEmpty()) { _, t ->
                 ListItem(
+                    modifier = Modifier.clickable { onPick("play_id", t) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Cover(remoteCover(client, t.id, 128), Modifier.size(48.dp)) },
                     headlineContent = { Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
@@ -273,7 +296,9 @@ private fun Search(client: Client, onClose: () -> Unit, onFailed: (Throwable) ->
                     trailingContent = {
                         Row {
                             IconButton({ onPick("play_id", t) }) { Icon(Icons.Filled.PlayArrow, stringResource(R.string.play_song, t.title)) }
-                            IconButton({ onPick("queue_add", t) }) { Icon(Ic.PlaylistAdd, stringResource(R.string.add_song, t.title)) }
+                            IconButton({ onPick("queue_add", t); added = added + t.id }, enabled = t.id !in added) {
+                                Icon(if (t.id in added) Icons.Filled.Check else Ic.PlaylistAdd, stringResource(R.string.add_song, t.title))
+                            }
                         }
                     },
                 )

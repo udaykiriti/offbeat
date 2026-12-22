@@ -28,7 +28,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -58,7 +63,10 @@ import io.github.udaykiriti.offbeat.remote.player.HistoryUpload
 import io.github.udaykiriti.offbeat.remote.player.Library
 import io.github.udaykiriti.offbeat.remote.player.MiniPlayer
 import io.github.udaykiriti.offbeat.remote.player.PhoneNowPlaying
-import io.github.udaykiriti.offbeat.remote.player.PlayerScreen
+import io.github.udaykiriti.offbeat.remote.player.MusicState
+import io.github.udaykiriti.offbeat.remote.player.MusicTab
+import io.github.udaykiriti.offbeat.remote.player.Shelf
+import io.github.udaykiriti.offbeat.remote.player.rememberSongCover
 import io.github.udaykiriti.offbeat.remote.player.PlayerService
 import io.github.udaykiriti.offbeat.remote.player.SavedQueue
 import io.github.udaykiriti.offbeat.remote.player.Snap
@@ -99,9 +107,9 @@ fun linkFrom(prefs: SharedPreferences): Link? {
     return Link(Client(url, token), prefs.getString("host", "") ?: "")
 }
 
-private enum class Tab(val label: Int) { REMOTE(R.string.tab_remote), SYNC(R.string.tab_sync), PLAYER(R.string.tab_player) }
+private enum class Tab(val label: Int) { HOME(R.string.tab_home), LIBRARY(R.string.tab_library), REMOTE(R.string.tab_remote), SYNC(R.string.tab_sync) }
 
-private fun Tab.icon() = when (this) { Tab.REMOTE -> Ic.Remote; Tab.SYNC -> Ic.Sync; Tab.PLAYER -> Ic.Note }
+private fun Tab.icon() = when (this) { Tab.HOME -> Icons.Filled.Home; Tab.LIBRARY -> Ic.Library; Tab.REMOTE -> Ic.Remote; Tab.SYNC -> Ic.Sync }
 
 /** Whether the phone is on Wi-Fi or cable, kept up to date while the screen is there. */
 @Composable
@@ -156,11 +164,15 @@ private fun Root() {
 private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSettings: (Settings) -> Unit) {
     val ctx = LocalContext.current
     var link by remember { mutableStateOf(linkFrom(prefs)) }
-    var tab by rememberSaveable { mutableStateOf(Tab.REMOTE) }
+    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var pairing by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    var homeStack by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var libStack by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var shelf by rememberSaveable { mutableStateOf(Shelf.SONGS) }
+    val music = remember { MusicState() }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val onWifi = rememberOnWifi()
@@ -170,6 +182,9 @@ private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSett
         notice = message
     }
     val snack = { text: String -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text) }; Unit }
+    // The playing song's cover and its colour, shared by the mini player and the full one.
+    val image = rememberSongCover(snap.song, 1024)
+    val tint = rememberTint(image)
 
     // Resume where you left off: the last queue, paused at its place, once music may be read.
     LaunchedEffect(Unit) {
@@ -180,9 +195,8 @@ private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSett
             SavedQueue.restore(saved, Library.songs(ctx).associateBy { it.id })?.let { saved to it }
         }.getOrNull()?.let { (saved, r) -> PlayerService.restore(ctx, r.first, r.second, saved) }
     }
-
-    // Back on Sync or Player goes to Remote first, then leaves the app. Screens opened later take Back before this.
-    BackHandler(tab != Tab.REMOTE && !pairing && !settingsOpen) { tab = Tab.REMOTE }
+    // Back on another tab goes Home first, then leaves the app. Screens opened later take Back before this.
+    BackHandler(tab != Tab.HOME && !pairing && !settingsOpen) { tab = Tab.HOME }
 
     SharedTransitionLayout {
         Box {
@@ -192,11 +206,14 @@ private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSett
                 bottomBar = {
                     Column {
                         AnimatedVisibility(snap.song != null && !playerOpen, enter = fadeIn(), exit = fadeOut()) {
-                            MiniPlayer(snap, this@SharedTransitionLayout, this) { playerOpen = true }
+                            MiniPlayer(snap, image, tint, this@SharedTransitionLayout, this) { playerOpen = true }
                         }
                         NavigationBar {
-                            for (t in Tab.entries) NavigationBarItem(tab == t, { tab = t; pairing = false; settingsOpen = false },
-                                { Icon(t.icon(), null) }, label = { Text(stringResource(t.label)) })
+                            for (t in Tab.entries) NavigationBarItem(tab == t, {
+                                // A second tap on the tab you are on goes back to its top.
+                                if (tab == t) { if (t == Tab.HOME) homeStack = emptyList() else if (t == Tab.LIBRARY) libStack = emptyList() }
+                                tab = t; pairing = false; settingsOpen = false
+                            }, { Icon(t.icon(), null) }, label = { Text(stringResource(t.label)) })
                         }
                     }
                 },
@@ -204,11 +221,16 @@ private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSett
                 CompositionLocalProvider(LocalOpenSettings provides { settingsOpen = true }) {
                     Column(Modifier.fillMaxSize().padding(padding)) {
                         val l = link
-                        if (!onWifi && l != null && tab != Tab.PLAYER && !settingsOpen) OfflineBanner()
+                        if (!onWifi && l != null && (tab == Tab.REMOTE || tab == Tab.SYNC) && !settingsOpen) OfflineBanner()
                         Box(Modifier.weight(1f)) {
                             when {
-                                settingsOpen -> SettingsScreen(settings, onSettings, link, { settingsOpen = false }, forget, snack)
-                                tab == Tab.PLAYER -> PlayerScreen(snap)
+                                settingsOpen -> BackPage({ settingsOpen = false }) {
+                                    SettingsScreen(settings, onSettings, link, { settingsOpen = false }, forget, snack)
+                                }
+                                tab == Tab.HOME -> MusicTab(true, music, snap, homeStack, { homeStack = it }, shelf, { shelf = it }) {
+                                    shelf = it; libStack = emptyList(); tab = Tab.LIBRARY
+                                }
+                                tab == Tab.LIBRARY -> MusicTab(false, music, snap, libStack, { libStack = it }, shelf, { shelf = it }) { shelf = it }
                                 pairing -> PairFlow(onPaired = { pairing = false; notice = ""; link = linkFrom(prefs) }, onCancel = { pairing = false })
                                 l == null -> Unpaired(tab, notice) { pairing = true }
                                 tab == Tab.REMOTE -> RemoteScreen(l, !(playerOpen && snap.song != null), snack, forget)
@@ -222,7 +244,7 @@ private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSett
             // pop up by itself at the next one. The cover grows out of the mini player's.
             AnimatedVisibility(playerOpen && snap.song != null, enter = fadeIn() + slideInVertically { it / 4 },
                 exit = fadeOut() + slideOutVertically { it / 4 }) {
-                PhoneNowPlaying(snap, this@SharedTransitionLayout, this) { playerOpen = false }
+                PhoneNowPlaying(snap, image, tint, this@SharedTransitionLayout, this) { playerOpen = false }
             }
         }
     }
@@ -232,10 +254,11 @@ private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSett
 @Composable
 private fun Unpaired(tab: Tab, notice: String, onPair: () -> Unit) {
     val remote = tab == Tab.REMOTE
-    Screen(stringResource(if (remote) R.string.tab_remote else R.string.sync_title)) {
-        InfoCard(Ic.Computer, stringResource(R.string.pair_title),
-            (if (notice.isEmpty()) "" else "$notice\n\n") + stringResource(if (remote) R.string.pair_why_remote else R.string.pair_why_sync)) {
-            Button(onPair) { Text(stringResource(R.string.pair)) }
+    Screen(stringResource(if (remote) R.string.tab_remote else R.string.tab_sync)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.Center, Alignment.CenterHorizontally) {
+            EmptyState(if (remote) Ic.Remote else Ic.Sync,
+                (if (notice.isEmpty()) "" else "$notice\n\n") + stringResource(if (remote) R.string.pair_why_remote else R.string.pair_why_sync),
+                title = stringResource(R.string.pair_title), action = stringResource(R.string.pair), onAction = onPair)
         }
     }
 }

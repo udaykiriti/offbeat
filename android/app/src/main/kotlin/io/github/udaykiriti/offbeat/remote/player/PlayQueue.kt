@@ -56,4 +56,14 @@ class PlayQueue<T>(private val random: Random = Random.Default) {
     }
 
     fun peekNextItem(): T? = peekNext()?.let { items[order[it]] }
+
+    /** The songs after the current one, in the order they will play. */
+    fun upcoming(): List<T> = if (pos < 0) emptyList() else order.drop(pos + 1).map { items[it] }
+
+    /** Moves on to the [k]th of [upcoming], as if Next were pressed k + 1 times. */
+    fun jump(k: Int): T? {
+        if (pos < 0 || k < 0 || pos + 1 + k >= order.size) return null
+        pos += 1 + k
+        return current
+    }
 }

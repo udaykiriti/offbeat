@@ -208,4 +208,26 @@ class PlayerLogicTest {
         assertEquals(0, calls)
         assertEquals(2, list.size)
     }
+
+    @Test fun playStatsKeepCountsAndOrder() {
+        val f = File.createTempFile("plays", ".txt").apply { deleteOnExit() }
+        f.writeText("broken line\n")
+        val p = PlayStats(f)
+        p.record(1, 100); p.record(2, 300); p.record(1, 200); p.record(3, 50)
+        val s = p.read()
+        assertEquals(PlayStats.Entry(2, 200), s[1])
+        assertEquals(listOf(2L, 1L, 3L), PlayStats.recent(s, 10))
+        assertEquals(listOf(1L, 2L), PlayStats.most(s, 2))
+        assertEquals(emptyMap<Long, PlayStats.Entry>(), PlayStats.parse("1 x 2\n\n3 4"))
+    }
+
+    @Test fun queueUpcomingAndJump() {
+        val q = PlayQueue<String>()
+        q.set(listOf("a", "b", "c", "d"), 1)
+        assertEquals(listOf("c", "d"), q.upcoming())
+        assertEquals("d", q.jump(1))
+        assertEquals(emptyList<String>(), q.upcoming())
+        assertNull(q.jump(0))
+        assertEquals("d", q.current)
+    }
 }

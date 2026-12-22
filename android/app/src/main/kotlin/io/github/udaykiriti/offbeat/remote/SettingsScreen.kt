@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings as SystemSettings
 import android.text.format.Formatter
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -94,11 +93,10 @@ fun SettingsScreen(
     val sizes by produceState<Pair<Long, Long>?>(null, cleared) {
         value = io {
             val d = ctx.filesDir
-            sizeOf(File(d, "lyrics")) to listOf("sync-index.json", "synced-lists.json", "history.jsonl", "queue.txt").sumOf { sizeOf(File(d, it)) }
+            sizeOf(File(d, "lyrics")) to listOf("sync-index.json", "synced-lists.json", "history.jsonl", "queue.txt", "plays.txt").sumOf { sizeOf(File(d, it)) }
         }.getOrNull()
     }
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
-    BackHandler(onBack = onClose)
     if (askForget && link != null) ForgetDialog(link.client, { askForget = false }) { onForget(it); snack(it) }
     if (licences) AlertDialog(
         onDismissRequest = { licences = false },

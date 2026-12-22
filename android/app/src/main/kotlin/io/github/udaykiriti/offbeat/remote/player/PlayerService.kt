@@ -59,6 +59,7 @@ class PlayerService : Service() {
         }
 
         fun queueFile(ctx: Context) = java.io.File(ctx.filesDir, "queue.txt")
+        fun statsFile(ctx: Context) = java.io.File(ctx.filesDir, "plays.txt")
     }
 
     val queue = PlayQueue<Song>()
@@ -190,6 +191,15 @@ class PlayerService : Service() {
         open()
     }
 
+    /** Plays the [k]th of the songs coming up (the queue sheet). */
+    fun jump(k: Int) {
+        if (queue.current == null) return
+        close("skipped")
+        chosen = true
+        if (queue.jump(k) == null) return changed()
+        open()
+    }
+
     fun setShuffle(on: Boolean) { queue.setShuffle(on); prepareNext(); changed() }
     fun setRepeat(r: PlayQueue.Repeat) { queue.repeat = r; prepareNext(); changed() }
 
@@ -278,6 +288,7 @@ class PlayerService : Service() {
         val s = queue.current ?: return
         val chose = chosen
         if (c.counts) disk.execute {
+            PlayStats(statsFile(this)).record(s.id, c.startedAt)
             HistoryFile(this).add(PlayEvent(id = offbeatId(s), title = s.title, artist = s.artist, album = s.album,
                 durationMs = s.durationMs, playedAt = c.startedAt, msPlayed = c.heardMs, end = end, chosen = chose,
                 likedChange = null))
