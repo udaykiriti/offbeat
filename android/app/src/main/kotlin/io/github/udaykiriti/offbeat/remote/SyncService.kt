@@ -42,6 +42,9 @@ class SyncService : Service() {
             private set
         var line = ""
             private set
+        /** 0 to 1 while songs are copied, null while it cannot tell. */
+        var progress: Float? = null
+            private set
         var onChange: (() -> Unit)? = null
 
         fun onWifi(context: Context): Boolean {
@@ -178,13 +181,14 @@ class SyncService : Service() {
 
     private fun show(text: String, max: Int = 0, value: Int = 0) {
         getSystemService(NotificationManager::class.java).notify(ID, notification(text, max, value))
-        main.post { line = text; onChange?.invoke() }
+        main.post { line = text; progress = if (max > 0) value.toFloat() / max else null; onChange?.invoke() }
     }
 
     private fun finish(text: String) {
         worker = null
         running = false
         line = text
+        progress = null
         onChange?.invoke()
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).notify(ID + 1, base(text).setAutoCancel(true).build())

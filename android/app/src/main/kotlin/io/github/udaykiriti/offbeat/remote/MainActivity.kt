@@ -1,227 +1,127 @@
 package io.github.udaykiriti.offbeat.remote
 
-import android.app.Activity
 import android.content.Context
-import android.os.Build
+import android.content.SharedPreferences
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.text.InputFilter
-import android.text.InputType
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Button
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.udaykiriti.offbeat.remote.player.HistoryUpload
+import io.github.udaykiriti.offbeat.remote.player.MiniPlayer
+import io.github.udaykiriti.offbeat.remote.player.PhoneNowPlaying
 import io.github.udaykiriti.offbeat.remote.player.PlayerScreen
-import java.util.concurrent.Executors
+import io.github.udaykiriti.offbeat.remote.player.Snap
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-/** Connect screen, then three tabs: Remote (11), Sync (12) and Player (13). */
-class MainActivity : Activity() {
-    private val io = Executors.newSingleThreadExecutor()
-    val main = Handler(Looper.getMainLooper())
-    private val prefs by lazy { getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
-    private lateinit var frame: FrameLayout
-    private var remote: RemoteScreen? = null
-    private var sync: SyncScreen? = null
-    private var player: PlayerScreen? = null
-    private var resumed = false
-
+/** Three tabs, always there: Remote (11), Sync (12) and Player (13). Pairing opens from Remote or Sync. */
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        frame = FrameLayout(this).apply { fitsSystemWindows = true }
-        setContentView(frame)
-        if (prefs.getString("token", null) == null) showConnect() else showTabs()
+        setContent { OffbeatTheme { App() } }
         HistoryUpload.sendSoon(this)
     }
+}
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (requestCode == PlayerScreen.PERMISSION_REQUEST) player?.start()
-    }
+private fun linkFrom(prefs: SharedPreferences): Link? {
+    val url = baseUrlFor(prefs.getString("address", "") ?: "") ?: return null  // home network addresses only
+    val token = prefs.getString("token", null) ?: return null
+    return Link(Client(url, token), prefs.getString("host", "") ?: "")
+}
 
-    override fun onResume() {
-        super.onResume()
-        resumed = true
-        remote?.takeIf { it.shown }?.start()
-        player?.start()
-    }
+private val tabs = listOf("Remote" to Ic.Remote, "Sync" to Ic.Sync, "Player" to Ic.Note)
 
-    override fun onPause() {
-        super.onPause()
-        resumed = false
-        remote?.stop() // no polling in the background
-        player?.stop()
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        sync?.hide()
-        io.shutdownNow()
-    }
-
-    /** Runs [work] on the single background thread, then [done] on the main thread. */
-    fun <T> async(work: () -> T, done: (Result<T>) -> Unit) {
-        io.execute {
-            val r = runCatching(work)
-            main.post { if (!isDestroyed) done(r) }
+@Composable
+private fun App() {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
+    var link by remember { mutableStateOf(linkFrom(prefs)) }
+    var tab by rememberSaveable { mutableStateOf("Remote") }
+    var pairing by rememberSaveable { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    var playerOpen by rememberSaveable { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val snap by produceState(Snap.now()) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) { value = Snap.now(); delay(250) }
         }
     }
-
-    /** offbeat no longer knows this phone (or the user chose to forget it). */
-    fun forget(message: String) {
+    val forget = { message: String ->
         prefs.edit().remove("token").remove("host").apply()
-        showConnect(message)
+        link = null
+        notice = message
     }
+    val snack = { text: String -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text) }; Unit }
 
-    fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    // Back on Sync or Player goes to Remote first, then leaves the app. Screens opened later take Back before this.
+    BackHandler(tab != "Remote" && !pairing) { tab = "Remote" }
 
-    private fun column() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(16), dp(16), dp(16))
+    Box { Scaffold(
+        contentWindowInsets = WindowInsets(0),  // each screen's app bar takes the status bar
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            Column {
+                MiniPlayer(snap) { playerOpen = true }
+                NavigationBar {
+                    for ((name, icon) in tabs) NavigationBarItem(tab == name, { tab = name; pairing = false },
+                        { Icon(icon, null) }, label = { Text(name) })
+                }
+            }
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            val l = link
+            when {
+                tab == "Player" -> PlayerScreen(snap)
+                pairing -> PairFlow(onPaired = { pairing = false; notice = ""; link = linkFrom(prefs) }, onCancel = { pairing = false })
+                l == null -> Unpaired(tab, notice) { pairing = true }
+                tab == "Remote" -> RemoteScreen(l, snack, forget)
+                else -> SyncScreen(l, forget)
+            }
+        }
     }
+    // The full player covers the tabs, which keep their place underneath.
+    if (playerOpen && snap.song != null) PhoneNowPlaying(snap) { playerOpen = false } }
+}
 
-    private fun showConnect(message: String = "") {
-        remote?.stop()
-        remote = null
-        sync?.hide()
-        sync = null
-        player?.stop()
-        player = null
-        var base: String? = null
-        val box = column()
-        box.addView(TextView(this).apply { text = "Connect to offbeat"; textSize = 22f })
-        box.addView(TextView(this).apply {
-            text = "On the computer, open offbeat's Settings and choose \"Pair phone\". " +
-                "Type the address and the code it shows. Phone and computer must be on the same Wi-Fi."
-        })
-        val address = EditText(this).apply {
-            hint = "Address, like 192.168.1.20:8765"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setText(prefs.getString("address", ""))
+@Composable
+private fun Unpaired(tab: String, notice: String, onPair: () -> Unit) {
+    Screen(if (tab == "Remote") "Remote" else "Copy to this phone") {
+        InfoCard(Ic.Computer, "Pair with offbeat on your computer",
+            (if (notice.isEmpty()) "" else "$notice\n\n") + if (tab == "Remote")
+                "Then this phone shows what offbeat plays and controls it: play, skip, volume, the queue and search."
+            else "Then this phone copies Liked songs and playlists from offbeat over Wi-Fi.") {
+            Button(onPair) { Text("Pair") }
         }
-        val connect = Button(this).apply { text = "Connect" }
-        val code = EditText(this).apply {
-            hint = "6-digit code"
-            inputType = InputType.TYPE_CLASS_NUMBER
-            filters = arrayOf(InputFilter.LengthFilter(6))
-            visibility = View.GONE
-        }
-        val pair = Button(this).apply { text = "Pair"; visibility = View.GONE }
-        val status = TextView(this).apply { text = message }
-        val local = Button(this).apply {
-            text = "Just play the music on this phone"
-            setOnClickListener {
-                val screen = PlayerScreen(this@MainActivity)
-                player = screen
-                frame.removeAllViews()
-                frame.addView(screen.view)
-                screen.start()
-            }
-        }
-        listOf(address, connect, code, pair, status, local).forEach(box::addView)
-
-        connect.setOnClickListener {
-            val url = baseUrlFor(address.text.toString())
-            if (url == null) {
-                status.text = "Type the address offbeat shows, like 192.168.1.20:8765. " +
-                    "Only home network addresses work (10.x, 172.16-31.x, 192.168.x)."
-                return@setOnClickListener
-            }
-            status.text = "Checking…"
-            async({ Client(url).hello() }) { r ->
-                r.onSuccess {
-                    if (it.optString("app") == "offbeat" && it.optInt("api") == 1) {
-                        base = url
-                        code.visibility = View.VISIBLE
-                        pair.visibility = View.VISIBLE
-                        code.requestFocus()
-                        status.text = "Found offbeat ${it.optString("version")}. Type the code it shows."
-                    } else {
-                        status.text = "That is not offbeat, or a version this app does not know."
-                    }
-                }.onFailure { status.text = "No answer from that address: ${it.message}" }
-            }
-        }
-        pair.setOnClickListener {
-            val url = base ?: return@setOnClickListener
-            val typed = code.text.toString()
-            status.text = "Pairing…"
-            async({ Client(url).pair(typed, Build.MODEL ?: "Android phone") }) { r ->
-                r.onSuccess {
-                    prefs.edit()
-                        .putString("address", address.text.toString().trim())
-                        .putString("token", it.getString("token"))
-                        .putString("host", it.optString("host_name"))
-                        .apply()
-                    showTabs()
-                }.onFailure {
-                    status.text = when ((it as? ApiException)?.status) {
-                        401, 400 -> "Wrong code. Check the code offbeat shows."
-                        429 -> "Too many wrong codes. Wait a minute and try again."
-                        else -> "Pairing failed: ${it.message}"
-                    }
-                }
-            }
-        }
-        frame.removeAllViews()
-        frame.addView(box)
-    }
-
-    private fun showTabs() {
-        val url = baseUrlFor(prefs.getString("address", "") ?: "")
-        val token = prefs.getString("token", null)
-        if (url == null || token == null) return showConnect()
-        val screen = RemoteScreen(this, Client(url, token), prefs.getString("host", "") ?: "")
-        remote = screen
-        val syncScreen = SyncScreen(this, Client(url, token))
-        sync = syncScreen
-
-        val content = FrameLayout(this)
-        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val music = PlayerScreen(this)
-        fun select(name: String) {
-            screen.stop()
-            music.stop()
-            player = null
-            screen.shown = name == "Remote"
-            syncScreen.hide()
-            content.removeAllViews()
-            when (name) {
-                "Remote" -> {
-                    content.addView(screen.view)
-                    if (resumed) screen.start()
-                }
-                "Sync" -> {
-                    content.addView(syncScreen.view)
-                    syncScreen.show()
-                }
-                "Player" -> {
-                    player = music
-                    content.addView(music.view)
-                    if (resumed) music.start()
-                }
-                else -> content.addView(TextView(this).apply {
-                    text = "$name: coming in a later version."
-                    gravity = Gravity.CENTER
-                })
-            }
-        }
-        for (name in listOf("Remote", "Sync", "Player")) {
-            tabs.addView(Button(this).apply {
-                text = name
-                setOnClickListener { select(name) }
-            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        }
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        root.addView(tabs, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        frame.removeAllViews()
-        frame.addView(root)
-        select("Remote")
     }
 }

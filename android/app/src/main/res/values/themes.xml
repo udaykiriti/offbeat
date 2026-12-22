@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the window before Compose draws; the colours come from Theme.kt. -->
+<resources>
+    <style name="Offbeat" parent="@android:style/Theme.Material.Light.NoActionBar" />
+</resources>

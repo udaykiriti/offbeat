@@ -131,3 +131,17 @@ version and what is on. It is removed when the server stops. Without Avahi, offb
 address still works. When firewalld runs, Settings has "Show how": the commands that put only the home Wi-Fi into
 the home zone and open the port there, with a Copy button. offbeat never runs them. Tests: in `app` (TXT, names,
 firewall commands, never on loopback, and publish, resolve and free when Avahi is there).
+
+## Phone app: new look, finds offbeat by itself
+The phone app is rebuilt in Jetpack Compose and Material 3, version 0.2.0. Colours come from the wallpaper on
+Android 12 and later, offbeat's orange before that, light or dark with the system. Remote, Sync and Player sit
+in a bar at the bottom and are always there; Back works as on any app. Pairing needs no address: the app lists
+the offbeats it finds on the Wi-Fi (`_offbeat._tcp`), only at home network addresses and only after
+`/api/hello` answers, then takes the 6-digit code in six big boxes. When it finds none it says what to check,
+firewall included, and typing the address still works. The Remote has a large cover, a seek bar, shuffle,
+repeat and volume, a queue with Play next, Move up, Move down and Remove, and search with covers. Sync shows
+each list with its song count and size, progress with Cancel, and the last result. The Player has Songs,
+Albums (a grid of covers), Artists, Playlists and Liked, a mini player above the bar, and a full player with
+the heart and lyrics that follow the song. The only new libraries are Compose, Material 3, Activity and
+Lifecycle, pinned by SHA-256 in `gradle/verification-metadata.xml`. Tests: `./gradlew testDebugUnitTest`
+(TXT records, private addresses only, one entry per name, and everything before).
