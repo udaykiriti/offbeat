@@ -151,6 +151,7 @@ void Discord::send() {
         if (!both.isEmpty()) a["state"] = discord_text(both.toUtf8().size() <= 128 || artist.isEmpty() ? both : artist);
         const double length = c_.duration();
         a["timestamps"] = length > 0 ? QJsonObject{{"start", start}, {"end", start + static_cast<qint64>(length * 1000)}} : QJsonObject{{"start", start}};
+        a["assets"] = QJsonObject{{"large_image", "offbeat"}, {"large_text", "offbeat"}};  // the art asset named offbeat in the Discord application
         args["activity"] = a;
     }
     seek_ = -1;
