@@ -71,6 +71,14 @@ QString songs(int n) { return n == 1 ? QObject::tr("1 song") : QObject::tr("%1 s
 std::string safe_name(std::string name) {
     for (char& c : name)
         if (static_cast<unsigned char>(c) < 32 || std::strchr(":?*\"<>|\\/", c)) c = '_';
+    // File systems take 255 bytes a name; this leaves room for ".part" and " (2)", and keeps the extension.
+    if (constexpr std::size_t kMax = 240; name.size() > kMax) {
+        const auto dot = name.rfind('.');
+        const std::string ext = dot != std::string::npos && name.size() - dot <= 16 ? name.substr(dot) : "";
+        std::size_t cut = kMax - ext.size();
+        while (cut > 0 && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80) --cut;  // not inside a UTF-8 character
+        name = name.substr(0, cut) + ext;
+    }
     while (!name.empty() && (name.back() == '.' || name.back() == ' ')) name.pop_back();
     return name.empty() ? "_" : name;
 }

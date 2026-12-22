@@ -39,7 +39,7 @@ struct SyncResult {
     std::string error;            // empty when it went well
 };
 
-// Safe on FAT and MTP: no : ? * " < > | \ / or control characters, no trailing dots or spaces.
+// Safe on FAT and MTP: no : ? * " < > | \ / or control characters, no trailing dots or spaces, at most 240 bytes.
 std::string safe_name(std::string name);
 
 // Songs whose file is gone since the last scan are left out.

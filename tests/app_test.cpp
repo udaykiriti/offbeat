@@ -543,6 +543,17 @@ void test_phone(const fs::path& dir) {
     assert(r.error.starts_with("Cannot write") && !fs::exists(album / "a (2).wav"));
     no_parts(blocked);
 
+    // Names a file system cannot hold are cut, keeping the extension and whole UTF-8 characters.
+    const Track tall = song(std::string(247, 'n') + ".wav", "Band", [] { std::string s; for (int i = 0; i < 150; ++i) s += "\xC3\xA9"; return s; }(), 1);
+    const SyncPlan long_plan = plan_sync({{"Long", {tall}}});
+    const std::string& long_to = long_plan.files[0].to;
+    for (const auto& part : fs::path(long_to)) assert(part.string().size() <= 240);
+    assert(long_to.ends_with(".wav") && QString::fromStdString(long_to).toStdString() == long_to);
+    QTemporaryDir long_dir;
+    r = run_sync(long_plan, long_dir.path().toStdString());
+    assert(r.error.empty() && r.copied == 1 && read(long_dir.path().toStdString() + "/Music/" + long_to) == read(tall.path));
+    fs::remove(tall.path);
+
     QTemporaryDir sent_to;
     PhoneDialog d({{"Liked songs", {a}}, {"Road", {a, b}}}, 1, {});
     d.set_target(sent_to.path());
