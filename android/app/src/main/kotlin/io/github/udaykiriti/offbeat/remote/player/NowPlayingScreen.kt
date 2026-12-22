@@ -53,6 +53,7 @@ import io.github.udaykiriti.offbeat.remote.*
 import io.github.udaykiriti.offbeat.remote.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import androidx.lifecycle.repeatOnLifecycle
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -121,6 +122,8 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
     var liked by remember(s) { mutableStateOf(s != null && likes.has(s)) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
+    var sleepOpen by rememberSaveable { mutableStateOf(false) }
+    val sleepLeft by rememberSleepLeft()
     val lyrics by produceState<Lrc?>(null, s) {
         value = s?.let { song ->
             io {
@@ -178,6 +181,7 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
                 },
                 actions = {
                     SheetButton(Ic.Lyrics, R.string.lyrics) { lyricsOpen = true }
+                    SleepButton(sleepLeft) { sleepOpen = true }
                     SheetButton(Ic.QueueMusic, R.string.up_next) { queueOpen = true }
                 },
             )
@@ -185,6 +189,55 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
     }
     if (lyricsOpen) LyricsSheet(lyrics, s, image, tint, pos, { lyricsOpen = false }) { ms -> svc { it.seek(ms) } }
     if (queueOpen) PhoneQueueSheet(snap) { queueOpen = false }
+    if (sleepOpen) SleepSheet { sleepOpen = false }
+}
+
+/** The sleep timer's time left ("14:59"), "End of song", or null when off; read twice a second while the screen is on. */
+@Composable
+private fun rememberSleepLeft(): androidx.compose.runtime.State<String?> {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val endOfSong = stringResource(R.string.sleep_end_short)
+    return produceState<String?>(null, endOfSong) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                val t = PlayerService.instance?.sleep
+                value = if (t?.endOfSong == true) endOfSong else t?.leftMs()?.let { timeText(it + 999) }  // 0:00 only at the stop
+                kotlinx.coroutines.delay(500)
+            }
+        }
+    }
+}
+
+/** The moon, with the time left beside it while the sleep timer runs. */
+@Composable
+private fun SleepButton(left: String?, onClick: () -> Unit) {
+    androidx.compose.material3.TextButton(onClick, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+        contentColor = if (left != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)) {
+        Icon(Ic.Moon, null, Modifier.size(20.dp))
+        Spacer(Modifier.width(Space.s))
+        Text(left ?: stringResource(R.string.sleep_timer))
+    }
+}
+
+/** Off, 15 to 60 min, 2 h, or the end of this song; a tap sets it and closes the sheet. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleepSheet(onClose: () -> Unit) {
+    fun pick(f: (PlayerService) -> Unit) { PlayerService.instance?.let(f); onClose() }
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Text(stringResource(R.string.sleep_timer), Modifier.padding(horizontal = Space.m, vertical = Space.s),
+            style = MaterialTheme.typography.titleLarge)
+        Column(Modifier.padding(bottom = Space.l)) {
+            for (m in SleepTimer.CHOICES) {
+                val label = when (m) { 0 -> stringResource(R.string.sleep_off); 120 -> stringResource(R.string.sleep_two_hours)
+                    else -> stringResource(R.string.sleep_minutes, m) }
+                ListItem({ Text(label) }, Modifier.clickable { pick { it.setSleep(m) } },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+            }
+            ListItem({ Text(stringResource(R.string.sleep_end_of_song)) }, Modifier.clickable { pick { it.setSleepEndOfSong() } },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+        }
+    }
 }
 
 /** A labelled button that opens a sheet (lyrics, up next, search). */

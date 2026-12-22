@@ -49,14 +49,7 @@ class PlayerService : Service() {
         fun play(ctx: Context, songs: List<Song>, start: Int) = run(ctx) { it.play(songs, start) }
 
         /** The queue as it was before the app last closed, paused at the saved place (Settings → Resume). */
-        fun restore(ctx: Context, songs: List<Song>, start: Int, saved: SavedQueue) = run(ctx) {
-            if (it.queue.current != null) return@run  // something plays already
-            it.queue.setShuffle(saved.shuffle)
-            it.queue.repeat = saved.repeat
-            it.queue.set(songs, start)
-            it.chosen = false
-            it.open(autoplay = false, at = saved.posMs)
-        }
+        fun restore(ctx: Context, songs: List<Song>, start: Int, saved: SavedQueue) = run(ctx) { it.restore(songs, start, saved, false) }
 
         fun queueFile(ctx: Context) = java.io.File(ctx.filesDir, "queue.txt")
         fun statsFile(ctx: Context) = java.io.File(ctx.filesDir, "plays.txt")
@@ -89,6 +82,11 @@ class PlayerService : Service() {
     // Songs are opened here: MediaPlayer reads the file's header on open, 250 ms on a big file, which froze the tap.
     // Made on a thread without a Looper, a player calls its listeners on the main thread, like everything else here.
     private val loader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // Timed by the time since boot, so changing the clock does not move it.
+    val sleep = SleepTimer(android.os.SystemClock::elapsedRealtime)
+    private var ducked = false
+    private var sleepShown: String? = null       // the notification's sleep text, redrawn when it changes
+    private var widgetShown: List<Any?>? = null  // what the widget shows, redrawn when it changes
     private val prefs by lazy { applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
 
     val playing get() = cur?.isPlaying == true
@@ -106,6 +104,17 @@ class PlayerService : Service() {
                 if (++ticks % 10 == 0) save()  // a crash loses at most 10 s of where it was
             }
             main.postDelayed(this, 1000)
+        }
+    }
+
+    // The sleep timer: every second, every 100 ms while fading, until it pauses.
+    private val sleepTick = object : Runnable {
+        override fun run() {
+            if (sleep.due()) { sleep.cancel(); pause(); volume(); return }  // pause at 0, then back to full for the next Play
+            volume()
+            val left = sleep.leftMs() ?: return
+            if (sleepText() != sleepShown) changed()
+            main.postDelayed(this, if (left <= SleepTimer.FADE_MS + 1000) 100 else 1000)
         }
     }
 
@@ -140,15 +149,17 @@ class PlayerService : Service() {
         if (!foreground) { foreground = true; goForeground() }  // within 5 s of startForegroundService
         when (intent?.action) {
             "prev" -> skip(false)
-            "toggle" -> toggle()
+            "toggle" -> if (queue.current == null && pending == null) resumeSaved() else toggle()  // the widget with nothing loaded
             "next" -> skip(true)
             "stop" -> stopAll()
         }
+        if (intent?.action in listOf("prev", "next") && queue.current == null && pending == null) stopAll()  // nothing to skip in
         pending?.let { pending = null; it(this) }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        PlayerWidget.update(this, queue.current, false, cover())
         close("stopped")
         save()
         release()
@@ -233,6 +244,9 @@ class PlayerService : Service() {
     }
 
     fun stopAll() {
+        sleep.cancel()
+        main.removeCallbacks(sleepTick)
+        volume()
         close("stopped")
         save()
         release()
@@ -241,6 +255,51 @@ class PlayerService : Service() {
         foreground = false
         instance = null  // stopping: a song tapped now starts the service again instead of playing in this one as it goes
         stopSelf()
+    }
+
+    /** Pauses [minutes] from now, fading out over the last 10 s; 0 turns the timer off. */
+    fun setSleep(minutes: Int) { sleep.set(minutes); sleepChanged() }
+
+    /** Pauses when this song ends instead of starting the next. */
+    fun setSleepEndOfSong() { sleep.setEndOfSong(); sleepChanged() }
+
+    private fun sleepChanged() {
+        main.removeCallbacks(sleepTick)
+        volume()
+        prepareNext()  // End of this song: no gapless next player, which would start by itself
+        if (sleep.leftMs() != null) main.post(sleepTick)
+        changed()
+    }
+
+    // The sleep fade, times the 20 % kept while a notification ducks the music.
+    private fun volume() { val v = sleep.volume() * if (ducked) 0.2f else 1f; cur?.setVolume(v, v) }
+
+    private fun sleepText(): String? = when {
+        sleep.endOfSong -> getString(R.string.sleep_after_song)
+        else -> sleep.leftMs()?.let { getString(R.string.sleep_in, ((it + 59_999) / 60_000).toInt()) }
+    }
+
+    // Plays the saved queue (the app's Resume) for the widget's Play when nothing is loaded; stops when there is none.
+    private fun resumeSaved() {
+        if (checkSelfPermission(musicPermission) != android.content.pm.PackageManager.PERMISSION_GRANTED) return stopAll()
+        disk.execute {
+            val r = runCatching {
+                SavedQueue.read(queueFile(this))?.let { saved -> SavedQueue.restore(saved, Library.songs(this).associateBy { it.id })?.let { saved to it } }
+            }.getOrNull()
+            main.post {
+                if (instance !== this || queue.current != null) return@post
+                if (r == null) stopAll() else restore(r.second.first, r.second.second, r.first, true)
+            }
+        }
+    }
+
+    private fun restore(songs: List<Song>, start: Int, saved: SavedQueue, autoplay: Boolean) {
+        if (queue.current != null) return  // something plays already
+        queue.setShuffle(saved.shuffle)
+        queue.repeat = saved.repeat
+        queue.set(songs, start)
+        chosen = false
+        open(autoplay, at = saved.posMs)
     }
 
     // Opens queue.current on [loader] and starts it (or only loads it, at [at] ms); a file that will not open is passed over.
@@ -269,6 +328,7 @@ class PlayerService : Service() {
     private fun begin() {
         val p = cur!!
         p.setOnCompletionListener(::completed)
+        volume()  // a song opened during the fade starts as quiet as the last one ended
         counter = PlayCounter(System.currentTimeMillis(), p.duration.toLong())
     }
 
@@ -293,6 +353,7 @@ class PlayerService : Service() {
         next = null
         // Settings → Gapless off: the next song opens only when this one ends.
         if (prefs.getString(io.github.udaykiriti.offbeat.remote.Settings.GAPLESS, null) == "false") return
+        if (sleep.endOfSong) return
         val s = queue.peekNextItem() ?: return
         val g = gen
         load(s) { n ->
@@ -320,6 +381,11 @@ class PlayerService : Service() {
         chosen = false
         val n = next
         next = null
+        if (sleep.stopsAtSongEnd()) {  // the sleep timer's End of this song: the next one is loaded, paused at its start
+            n?.release()
+            if (queue.next() == null) { queue.rewind(); release(); return changed() }
+            return open(autoplay = false)
+        }
         if (queue.next() == null) { queue.rewind(); release(); n?.release(); return changed() }  // Play then starts from the top
         if (n == null) return open()
         p.release()
@@ -361,9 +427,9 @@ class PlayerService : Service() {
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> { resumeOnGain = false; pause() }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> { val was = playing; pause(); resumeOnGain = was }  // a call
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> cur?.setVolume(0.2f, 0.2f)
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> { ducked = true; volume() }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                cur?.setVolume(1f, 1f)
+                ducked = false; volume()
                 if (resumeOnGain) { resumeOnGain = false; resume() }
             }
         }
@@ -387,10 +453,18 @@ class PlayerService : Service() {
                 PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP)
             .setState(if (playing) PlaybackState.STATE_PLAYING else if (cur != null) PlaybackState.STATE_PAUSED
                 else if (loading) PlaybackState.STATE_BUFFERING else PlaybackState.STATE_STOPPED, positionMs, if (playing) 1f else 0f).build())
+        sleepShown = sleepText()
         if (foreground) goForeground()  // updates the notification; media ones need no POST_NOTIFICATIONS
+        val w = listOf(s?.id, s?.title, playing, cover())
+        if (w != widgetShown) { widgetShown = w; PlayerWidget.update(this, s, playing, w[3] as android.graphics.Bitmap?) }
         if (cur != null) save()
         listener?.invoke()
     }
+
+    private fun cover() = art?.takeIf { artId == queue.current?.id }
+
+    /** Draws the widget again, as a new one is placed. */
+    fun refreshWidget() { widgetShown = null; changed() }
 
     private fun action(icon: Int, title: String, act: String) = Notification.Action.Builder(
         android.graphics.drawable.Icon.createWithResource(this, icon), title,
@@ -402,7 +476,7 @@ class PlayerService : Service() {
         return Notification.Builder(this, "player")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(s?.title ?: getString(R.string.app_name))
-            .setContentText(s?.artist ?: "")
+            .setContentText(listOfNotNull(s?.artist?.ifEmpty { null }, sleepShown).joinToString(" · "))
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(playing)
             .addAction(action(android.R.drawable.ic_media_previous, getString(R.string.previous), "prev"))

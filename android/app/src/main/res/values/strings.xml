@@ -284,4 +284,16 @@
     <string name="licences_text">offbeat: MIT licence, copyright 2026 udaykiriti.\n\nKotlin standard library and kotlinx.coroutines: Apache License 2.0, JetBrains.\n\nAndroidX Activity, Lifecycle and Jetpack Compose (UI, Foundation, Animation, Material 3, Material icons) and the AndroidX libraries they use: Apache License 2.0, The Android Open Source Project.\n\nThe Apache License 2.0 is at apache.org/licenses/LICENSE-2.0.</string>
     <string name="show">Show</string>
     <string name="close">Close</string>
+    <!-- Sleep timer, on the phone's Now playing and in its notification -->
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="sleep_off">Off</string>
+    <string name="sleep_minutes">%1$d min</string>
+    <string name="sleep_two_hours">2 h</string>
+    <string name="sleep_end_of_song">End of this song</string>
+    <string name="sleep_end_short">End of song</string>
+    <string name="sleep_in">Stops in %1$d min</string>
+    <string name="sleep_after_song">Stops after this song</string>
+    <!-- Home-screen widget -->
+    <string name="widget_description">The song playing on this phone, with its cover, previous, play and next</string>
+    <string name="cover">Cover</string>
 </resources>
