@@ -1,7 +1,9 @@
 package io.github.udaykiriti.offbeat.remote
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DiscoveryTest {
@@ -31,6 +33,20 @@ class DiscoveryTest {
         assertEquals(true, f.resolved)
         assertNull(f.address)
         assertNull(foundFrom("a", listOf("192.168.1.2"), 0, txt)!!.address)
+    }
+
+    @Test
+    fun knowsItsComputerAgain() {
+        assertTrue(isOffbeatOn("offbeat on desk", "desk"))
+        assertTrue(isOffbeatOn("offbeat on desk (2)", "desk"))
+        assertFalse(isOffbeatOn("offbeat on desk2", "desk"))
+        assertFalse(isOffbeatOn("offbeat on attic", "desk"))
+        assertFalse(isOffbeatOn("offbeat on ", ""))
+        // Cut to 63 bytes as announce.cpp cuts it (the same strings as test_announce).
+        assertTrue(isOffbeatOn("offbeat on " + "h".repeat(48) + " (3)", "h".repeat(80)))
+        val emoji = "\uD83C\uDF89".repeat(20)
+        assertTrue(isOffbeatOn("offbeat on " + "\uD83C\uDF89".repeat(13), emoji))
+        assertFalse(isOffbeatOn("offbeat on " + "\uD83C\uDF89".repeat(12), emoji))
     }
 
     @Test

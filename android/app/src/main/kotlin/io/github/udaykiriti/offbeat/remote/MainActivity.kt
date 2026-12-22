@@ -11,6 +11,7 @@ import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.net.http.HttpResponseCache
 import android.os.StrictMode
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -88,6 +89,8 @@ class OffbeatApp : Application() {
         }
         val app = applicationContext
         onHomeNetwork = { SyncService.onWifi(app) }
+        // Covers come through it: one already here is asked for with If-None-Match, and offbeat answers 304 without it.
+        Thread { runCatching { HttpResponseCache.install(java.io.File(cacheDir, "http"), 16L shl 20) } }.start()
     }
 }
 

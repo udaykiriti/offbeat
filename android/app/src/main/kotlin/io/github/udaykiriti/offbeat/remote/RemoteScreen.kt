@@ -107,7 +107,10 @@ fun ForgetDialog(client: Client, onDismiss: () -> Unit, onForget: (String) -> Un
     )
 }
 
-/** Feature 11: what offbeat plays, its controls, queue and search. Asks once a second while on screen ([seen]). */
+/**
+ * Feature 11: what offbeat plays, its controls, queue and search. While on screen ([seen]) it waits for offbeat to
+ * say what changed (long poll), so a change on the computer shows at once and an idle remote costs one request in 25 s.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteScreen(link: Link, seen: Boolean, snack: (String) -> Unit, onForget: (String) -> Unit) {
@@ -149,11 +152,25 @@ fun RemoteScreen(link: Link, seen: Boolean, snack: (String) -> Unit, onForget: (
     LaunchedEffect(client, seen, retry) {
         if (!seen) return@LaunchedEffect  // under the phone's full player
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {  // no polling in the background
+            var fails = 0
             while (true) {
-                io { client.state(state?.rev) }.onSuccess { if (it != null) show(it) else now = SystemClock.elapsedRealtime() }
-                    .onFailure(::failed)
-                delay(1000)
+                val asked = SystemClock.elapsedRealtime()
+                val got = io { client.state(state?.rev, waitS = 25) }
+                got.onSuccess { fails = 0; if (it != null) show(it) }.onFailure { fails++; failed(it) }
+                val same = got.isSuccess && got.getOrNull() == null
+                // No answer twice: maybe the computer got a new address (DHCP); look for it on the Wi-Fi.
+                if (fails == 2 && got.exceptionOrNull()?.let(::problemOf).let { it == NetProblem.NO_ANSWER || it == NetProblem.SLOW })
+                    io { rediscover(ctx) }.getOrNull()?.let { url -> client.baseUrl = url }
+                // After trouble wait longer each time; an offbeat without long poll says "no change" at once: once a second then.
+                val pause = if (fails > 0) backoffMs(fails) else if (same) 1000 - (SystemClock.elapsedRealtime() - asked) else 0
+                if (pause > 0) delay(pause)
             }
+        }
+    }
+    LaunchedEffect(state?.playing) {  // the place in the song moves on here, between answers
+        while (state?.playing == true) {
+            now = SystemClock.elapsedRealtime()
+            delay(500)
         }
     }
 

@@ -8,6 +8,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -152,6 +153,36 @@ class Finder(ctx: Context, private val onChange: (List<Found>) -> Unit) {
     @RequiresApi(34)
     private fun unwatch() {
         for (cb in watching) runCatching { nsd.unregisterServiceInfoCallback(cb as NsdManager.ServiceInfoCallback) }
+    }
+}
+
+/**
+ * The computer this phone paired with, at the address it is announced at now: after DHCP gave it a new one, or it
+ * woke up on another Wi-Fi. Looks for its name for at most [ms]; the new address must be a home one, answer as offbeat
+ * and take this phone's token (another computer would not). Saves it and returns its base URL; null when not found
+ * or unchanged. Blocking: not on the main thread.
+ */
+fun rediscover(ctx: Context, ms: Long = 6000): String? {
+    val prefs = ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
+    val host = prefs.getString("host", "") ?: ""
+    val token = prefs.getString("token", null) ?: return null
+    val old = prefs.getString("address", "")
+    val found = java.util.concurrent.LinkedBlockingQueue<String>()
+    val main = Handler(Looper.getMainLooper())
+    val finder = Finder(ctx) { list -> list.filter { it.address != null && it.address != old && isOffbeatOn(it.name, host) }.forEach { found.offer(it.address) } }
+    main.post { finder.start() }
+    try {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (true) {
+            val address = found.poll(maxOf(1, end - SystemClock.elapsedRealtime()), java.util.concurrent.TimeUnit.MILLISECONDS) ?: return null
+            val url = baseUrlFor(address) ?: continue
+            if (runCatching { check(Client(url).hello().optString("app") == "offbeat"); Client(url, token).likes() }.isSuccess) {
+                prefs.edit().putString("address", address).apply()
+                return url
+            }
+        }
+    } finally {
+        main.post { finder.stop() }
     }
 }
 

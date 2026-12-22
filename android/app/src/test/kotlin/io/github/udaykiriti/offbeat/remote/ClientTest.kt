@@ -15,6 +15,7 @@ import java.net.InetSocketAddress
 class ClientTest {
     private lateinit var server: HttpServer
     private val seen = mutableListOf<String>() // "METHOD uri auth body"
+    private val ports = mutableSetOf<Int>() // the phone's side of each connection
 
     private val state = """{"rev":7,"playing":true,"position_ms":61000,"duration_ms":215000,"volume":0.5,
         "shuffle":true,"repeat":"all","track":{"id":17,"title":"Song","artist":"Band","album":"LP"},
@@ -27,13 +28,14 @@ class ClientTest {
             val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
             val auth = ex.requestHeaders.getFirst("Authorization") ?: "-"
             seen += "${ex.requestMethod} ${ex.requestURI} $auth $body"
+            ports += ex.remoteAddress.port
             val (code, answer) = when {
                 ex.requestURI.path == "/api/hello" -> 200 to """{"app":"offbeat","version":"0.1.0","api":1}"""
                 auth != "Bearer secret" && ex.requestURI.path != "/api/pair" -> 401 to """{"error":"pair again"}"""
                 ex.requestURI.path == "/api/pair" ->
                     if (JSONObject(body).getString("code") == "123456") 200 to """{"token":"secret","host_name":"desk"}"""
                     else 429 to """{"error":"wait"}"""
-                ex.requestURI.toString() == "/api/remote/state?since=7" -> 200 to """{"changed":false}"""
+                ex.requestURI.path == "/api/remote/state" && ex.requestURI.query?.startsWith("since=7") == true -> 200 to """{"changed":false}"""
                 ex.requestURI.path == "/api/remote/state" -> 200 to state
                 ex.requestURI.path == "/api/remote/cmd" -> 200 to """{"ok":true}"""
                 ex.requestURI.path == "/api/unpair" -> 200 to """{"ok":true}"""
@@ -85,6 +87,18 @@ class ClientTest {
         assertEquals(Track(17, "Song", "Band", "LP"), s.track)
         assertEquals(listOf(Track(18, "Next", "Other", "")), s.queue)
         assertNull(client().state(7))
+        assertNull(client().state(7, waitS = 25))  // an offbeat without long poll answers at once, the same way
+        assertEquals("GET /api/remote/state?since=7&wait=25 Bearer secret ", seen.last())
+    }
+
+    @Test
+    fun callsShareOneConnection() {
+        val c = client()
+        repeat(5) { c.hello() }
+        c.cmd("toggle")
+        try { c.cmd("fly") } catch (e: ApiException) {}  // an error answer, read out, keeps the connection too
+        c.search("x")
+        assertEquals(1, ports.size)
     }
 
     @Test

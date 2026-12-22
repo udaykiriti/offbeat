@@ -44,7 +44,7 @@ class HistorySender(private val baseUrl: String, private val token: String, priv
             val oldest = store.oldest(BATCH)
             if (oldest.isEmpty()) return true
             // offbeat takes at most 256 KiB a request: long tags make 500 entries bigger than that.
-            var bytes = "{\"entries\":[]}".length
+            var bytes = "{\"sent_at\":1766400000000,\"entries\":[]}".length
             val batch = oldest.takeWhile { bytes += it.json().toByteArray().size + 1; bytes <= MAX_BYTES }
             // An entry no request can carry would hold back every later one; it could never be taken.
             if (batch.isEmpty()) { store.remove(setOf(oldest[0].eventId)); continue }
@@ -61,7 +61,8 @@ class HistorySender(private val baseUrl: String, private val token: String, priv
         c.requestMethod = "POST"; c.doOutput = true
         c.setRequestProperty("Authorization", "Bearer $token")
         c.setRequestProperty("Content-Type", "application/json")
-        c.outputStream.use { it.write(batch.joinToString(",", "{\"entries\":[", "]}") { e -> e.json() }.toByteArray()) }
+        // sent_at: offbeat moves the plays by the difference when this phone's clock is off by minutes.
+        c.outputStream.use { it.write(batch.joinToString(",", "{\"sent_at\":${System.currentTimeMillis()},\"entries\":[", "]}") { e -> e.json() }.toByteArray()) }
         val ok = c.responseCode == 200
         (if (ok) c.inputStream else c.errorStream)?.close()
         c.disconnect()

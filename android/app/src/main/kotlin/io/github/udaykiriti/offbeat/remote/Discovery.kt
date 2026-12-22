@@ -29,3 +29,16 @@ fun foundFrom(name: String, hosts: List<String>, port: Int, txt: Map<String, Str
 
 /** Adds [f], or replaces the entry of the same name (seen again, or resolved now); sorted by name. */
 fun List<Found>.with(f: Found): List<Found> = (filter { it.name != f.name } + f).sortedBy { it.name.lowercase() }
+
+/**
+ * Whether the service [name] is offbeat on the computer called [host] (the host_name from pairing), named as
+ * announce.cpp names it: "offbeat on <host>", cut to 63 bytes, maybe with " (2)" after a clash.
+ */
+fun isOffbeatOn(name: String, host: String): Boolean {
+    if (host.isEmpty()) return false
+    val m = Regex("""(.*?)( \(\d+\))?""").matchEntire(name) ?: return false
+    val more = m.groupValues[2]
+    var full = "offbeat on $host"
+    while ((full + more).toByteArray(Charsets.UTF_8).size > 63) full = full.dropLast(if (full.length >= 2 && full.last().isLowSurrogate()) 2 else 1)
+    return m.groupValues[1] == full.trim()
+}
