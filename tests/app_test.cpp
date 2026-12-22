@@ -902,7 +902,7 @@ void test_phone_app(const fs::path& dir) {
     QJsonObject state = body(call("GET", "/api/remote/state", token));
     assert(state["track"].isNull() && state["queue"].toArray().isEmpty() && state["volume"] == 0.5 && state["repeat"] == "off");
     const qint64 rev = state["rev"].toInteger();
-    assert(body(call("GET", "/api/remote/state?since=" + QByteArray::number(rev), token)) == QJsonObject{{"changed", false}});
+    assert(body(call("GET", "/api/remote/state?since=" + QByteArray::number(rev), token)) == (QJsonObject{{"changed", false}}));
     const auto cmd = [&](const char* name, const QJsonValue& value = {}) {
         QJsonObject o{{"cmd", name}};
         if (!value.isNull()) o["value"] = value;
