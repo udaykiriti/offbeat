@@ -340,3 +340,13 @@ as before).
 - Synced songs, their lyrics and the sync list are written to the storage before they replace the old ones, so a power cut right after a sync cannot leave them empty.
 - Sending plays to the computer and opening Settings, Sync or pairing no longer read the disk on the main thread, which could make the app stutter.
 - If the phone app ever closes by itself, the report is kept on the phone only and shown under Settings → About, with Copy and Clear. Nothing is sent anywhere.
+
+## Sleep timer on the computer
+A moon button in the player bar, next to Lyrics, opens the sleep timer: Off, 15, 30, 45 or 60 minutes, 2 hours, or
+"End of this song". While it counts, a small label beside the button shows the time left, and the button's tooltip
+says when it pauses. Over the last 10 s the volume fades down, then playback pauses (the song stays where it was)
+and the volume goes back to where the slider is. "End of this song" pauses as the song ends, with the next song
+waiting at its start: it is not started or faded in, also with crossfade on. Pausing by hand does not cancel the
+timer; choosing Off does, and so does another choice. The timer is not kept across restarts, and it is not on MPRIS.
+Tests: in `app` (the countdown, each fade step, the pause and the volume coming back, Off in the middle of the fade,
+the end of a song with crossfade on, the last song in the queue, and the menu in the window), on a clock set by hand.
