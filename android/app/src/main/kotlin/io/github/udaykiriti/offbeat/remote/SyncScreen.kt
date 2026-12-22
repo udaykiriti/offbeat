@@ -220,19 +220,21 @@ fun SyncScreen(link: Link, onForget: (String) -> Unit) {
 @Composable
 private fun ProgressCard(line: String, progress: Float?, onCancel: () -> Unit) {
     Surface(Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.primaryContainer) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(start = 20.dp, top = 20.dp, end = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.padding(end = Space.s), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.syncing), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 if (progress != null) Text(stringResource(R.string.percent, (progress * 100).toInt()), style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.primary)
             }
-            val bar = Modifier.fillMaxWidth().height(8.dp)
+            val bar = Modifier.padding(end = Space.s).fillMaxWidth().height(8.dp)
             if (progress != null) {
                 val shown by animateFloatAsState(progress, label = "progress")
                 LinearProgressIndicator({ shown }, bar, strokeCap = StrokeCap.Round, gapSize = 0.dp, drawStopIndicator = {})
             } else LinearProgressIndicator(bar, strokeCap = StrokeCap.Round)
-            Text(line, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            TextButton(onCancel, Modifier.align(Alignment.End)) { Text(stringResource(R.string.cancel)) }
+            Row(verticalAlignment = Alignment.CenterVertically) {  // Cancel beside the line, not on a row of its own
+                Text(line, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                TextButton(onCancel) { Text(stringResource(R.string.cancel)) }
+            }
         }
     }
 }
