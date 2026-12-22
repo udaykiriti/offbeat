@@ -721,12 +721,15 @@ void Party::send(QTcpSocket* s, const Reply& r) {
                      "Connection: close\r\n";
     if (!r.cookie.isEmpty()) out += "Set-Cookie: " + r.cookie + "\r\n";
     s->write(out + r.headers + "\r\n" + r.body);
+    // From now on the timeout is an idle one: a big answer, such as a big library's catalog, may take long on weak Wi-Fi.
+    if (auto* timer = s->findChild<QTimer*>()) {
+        timer->start(kTimeoutMs);
+        QObject::connect(s, &QTcpSocket::bytesWritten, timer, [timer] { timer->start(kTimeoutMs); });
+    }
     if (!r.file) return s->disconnectFromHost();
-    // A song: a chunk at a time as the network takes it, never all of it in memory. The timeout becomes an idle one.
-    auto* timer = s->findChild<QTimer*>();
+    // A song: a chunk at a time as the network takes it, never all of it in memory.
     auto left = std::make_shared<qint64>(r.length);
-    const auto more = [s, timer, left, file = r.file] {
-        if (timer) timer->start(kTimeoutMs);
+    const auto more = [s, left, file = r.file] {
         while (*left > 0 && s->bytesToWrite() < 4 * kChunk) {
             const QByteArray chunk = file->read(std::min(*left, kChunk));
             if (chunk.isEmpty()) return s->abort();  // the file got shorter or cannot be read: the phone sees a short answer
