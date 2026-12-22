@@ -665,6 +665,7 @@ void test_party(const std::shared_ptr<const Snapshot>& base) {
     const QByteArray cookie = joined.mid(at, joined.indexOf(';', at) - at);
     assert(cookie.size() == 8 + 32);
     assert(status(http(port, request(port, "GET", "/api/now", {}, "offbeat=" + QByteArray(32, '0')))) == 403);
+    assert(body(join(party.code(), QString::fromUtf8("Bo \xF0\x9F\x8E\x89")))["name"] == QString::fromUtf8("Bo \xF0\x9F\x8E\x89"));  // emoji stay
     assert(status(http(port, request(port, "GET", "/api/now", {}, cookie))) == 200);
 
     // Search: at most 50, text comes back as it is, as JSON.
@@ -786,6 +787,8 @@ void test_phone_app(const fs::path& dir) {
     const auto devices = lib.devices();
     assert(devices.size() == 2 && devices[0].name == "Pixel 8" && devices[1].name == "Old phone");
     assert(devices[0].token_hash == QCryptographicHash::hash(token, QCryptographicHash::Sha256).toStdString());
+    assert(status(pair(party->pair_code(), QString(39, 'x') + QString::fromUtf8("\xF0\x9F\x8E\x89"))) == 200);  // cut, but not inside a character
+    assert(lib.devices()[2].name == std::string(39, 'x'));
 
     // A party guest has no remote rights; a paired phone needs no party code; a removed one is refused.
     assert(party->start(QHostAddress::LocalHost, 8, port) && status(call("GET", "/")) == 200);

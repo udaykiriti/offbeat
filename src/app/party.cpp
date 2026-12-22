@@ -49,12 +49,14 @@ QByteArray new_token() {  // 128 random bits as 32 hex digits
     return token.toHex();
 }
 
-// Printable, no markup, no runs of spaces.
-QString clean(const QString& text) {
+// Printable, no markup, no runs of spaces. By code point, so that emoji stay. At most `max` UTF-16 units, never half a character.
+QString clean(const QString& text, qsizetype max = -1) {
     QString name;
-    for (const QChar c : text)
-        if (c.isPrint() && c != '<' && c != '>' && c != '&') name += c;  // Qt shows tooltips with markup as rich text
-    return name.simplified();
+    for (const char32_t c : text.toUcs4())
+        if (QChar::isPrint(c) && c != '<' && c != '>' && c != '&') name += QString::fromUcs4(&c, 1);  // Qt shows tooltips with markup as rich text
+    name = name.simplified();
+    if (max >= 0 && name.size() > max) name.truncate(name[max].isLowSurrogate() ? max - 1 : max);
+    return name;
 }
 
 // ?q=: a + is a space (Android's URLEncoder); the party page sends %20, and %2B for a +.
@@ -463,7 +465,7 @@ Party::Reply Party::pair(const QByteArray& body, const QHostAddress& peer) {
     }
     tries.wrong = 0;
     pair_code_.clear();  // one phone per code
-    QString name = clean(o.value("device").toString()).left(kMaxDevice);
+    QString name = clean(o.value("device").toString(), kMaxDevice);
     if (name.isEmpty()) name = tr("Phone");
     const QByteArray token = new_token();
     lib_.add_device({QCryptographicHash::hash(token, QCryptographicHash::Sha256).toStdString(), name.toStdString(), QDateTime::currentSecsSinceEpoch()});
