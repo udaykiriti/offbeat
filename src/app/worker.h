@@ -44,8 +44,8 @@ private:
     std::vector<std::string> folders_;
     std::atomic<bool> quit_ = false, cancel_scan_ = false, cancel_analysis_ = false;
 
-    std::vector<Track> todo_;  // read-only while the analysts run
-    std::atomic<std::size_t> taken_ = 0, done_ = 0;
+    std::vector<Track> todo_, strips_;  // read-only while the analysts run
+    std::atomic<std::size_t> taken_ = 0, done_ = 0, strips_taken_ = 0;
     std::vector<std::thread> analysts_;
     std::thread thread_;
 };

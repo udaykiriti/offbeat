@@ -34,6 +34,7 @@
 #include <random>
 #include <fstream>
 
+#include "analysis/strip.h"
 #include "app/announce.h"
 #include "app/app.h"
 #include "app/controller.h"
@@ -409,6 +410,9 @@ void test_models(const std::shared_ptr<const Snapshot>& s) {
     assert(!m.dropMimeData(data.get(), Qt::MoveAction, -1, -1, {}) && rows == std::vector{1} && before == 3);
 
     assert(fold("Éxposé ÀB") == "expose ab" && minutes(3 * 60 + 7) == "3:07" && minutes(3725) == "1:02:05");
+    // the seek bar's bubble: the time under the mouse, then how far that is from where the song is
+    assert(hover_label(230, 4) == "3:50 · +3:46" && hover_label(52, 64) == "0:52 · −0:12" && hover_label(10, 10) == "0:10 · +0:00");
+    assert(hover_label(3725, 0.4) == "1:02:05 · +1:02:05" && hover_label(0, 3725) == "0:00 · −1:02:05" && hover_label(9.6, 9.4) == "0:10 · +0:01");
     assert(fold(QString::fromUtf8("పాట")) == QString::fromUtf8("పాట"));  // vowel signs are no accents
     const std::string odd = "/a b/caf\xE9%.mp3";
     assert(from_uri(to_uri(odd)) == odd && from_uri("http://x/y").empty());
@@ -502,7 +506,47 @@ void test_window(const fs::path& dir) {
         assert(lib.playlist_image(list) == kept);
         w.set_playlist_image(list, {});
         assert(lib.playlist_image(list).empty());
+        // every analysed song has a colour strip, and the seek bar paints the playing one's
+        for (const Track& t : lib.tracks()) assert(lib.strip(t.id).size() == StripMaker::kSlices * 3);
+        SeekBar* seek = nullptr;
+        Spectrum* spectrum = nullptr;
+        for (auto* c : w.findChildren<QWidget*>()) {
+            if (auto* s = dynamic_cast<SeekBar*>(c)) seek = s;
+            if (auto* s = dynamic_cast<Spectrum*>(c)) spectrum = s;
+        }
+        w.controller().play({lib.tracks()[3].id}, 0, true);
+        wait_for([&] { return w.controller().duration() > 0; });
+        assert(seek && seek->has_strip() && !seek->grab().isNull());
+        seek->setFocus();
+        assert(!seek->grab().isNull());  // with its focus ring
+        seek->hover(seek->width() / 2);
+        assert(seek->bubble() && seek->bubble()->isVisible());
+        seek->leave();
+        assert(!seek->bubble()->isVisible());
+        // the Animations switch takes the spectrum away
+        w.resize(1400, 860);
+        wait_for([&] { return spectrum->isVisible(); });
+        QAbstractButton* animations = nullptr;
+        for (auto* b : w.findChildren<QAbstractButton*>())
+            if (b->text() == "Animations") animations = b;
+        assert(animations && animations->isChecked());
+        animations->click();
+        assert(!spectrum->isVisible() && lib.setting("animations") == "0");
+        animations->click();
+        assert(spectrum->isVisible() && lib.setting("animations") == "1");
     }  // closes while a song is loaded
+    // Songs from before strips get one in the background, without being analysed again.
+    {
+        sqlite3* raw = nullptr;
+        sqlite3_open(db.c_str(), &raw);
+        assert(sqlite3_exec(raw, "DELETE FROM strips; UPDATE analysis SET loudness=-99", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(raw);
+        Worker worker(db);
+        worker.refresh();
+        wait_for([&] { return lib.unstriped().empty(); });
+        for (const Track& t : lib.tracks()) assert(lib.strip(t.id).size() == StripMaker::kSlices * 3);
+        for (const auto& [id, f] : lib.features()) assert(f.loudness == -99);  // not measured again
+    }
     Window again(db, Player::Output::none);  // and at once while it is still starting
 }
 
@@ -1091,6 +1135,7 @@ void test_phone_app(const fs::path& dir) {
     // Hello without a token; party routes stay off while only the phone app is on.
     const QByteArray hello = call("GET", "/api/hello");
     assert(status(hello) == 200 && body(hello)["app"] == "offbeat" && body(hello)["api"] == 1 && body(hello)["features"].toArray().contains("wait"));
+    assert(body(hello)["features"].toArray().contains("strip"));
     assert(status(call("GET", "/")) == 404 && status(call("GET", "/api/remote/state")) == 401);
 
     // Pairing: no code yet, five wrong ones lock out, a code works once and for 5 minutes.
@@ -1211,6 +1256,21 @@ void test_phone_app(const fs::path& dir) {
     assert(body(call("GET", "/api/remote/search?q=band+one", token))["results"].toArray().size() == 1);  // a form-encoded space, as Android sends it
     assert(status(call("GET", "/api/cover?id=" + QByteArray::number(one), token)) == 404 && status(call("GET", "/api/cover?id=99999", token)) == 404);
     const QByteArray cover = call("GET", "/api/cover?id=" + QByteArray::number(three) + "&size=64", token);
+    // Colour strips: the raw bytes with an ETag, 304 when the phone has them already.
+    const QByteArray strip_path = "/api/sync/strip?id=" + QByteArray::number(three);
+    assert(status(call("GET", strip_path, token)) == 404 && status(call("GET", strip_path)) == 401);  // none yet; and only for a phone
+    std::string rgb(StripMaker::kSlices * 3, '\0');
+    for (std::size_t i = 0; i < rgb.size(); ++i) rgb[i] = static_cast<char>(i % 3 == 0 ? 255 : i % 251);
+    lib.set_strip(three, rgb);
+    const QByteArray strip = call("GET", strip_path, token);
+    assert(status(strip) == 200 && payload(strip) == QByteArray(rgb.data(), static_cast<qsizetype>(rgb.size())));
+    assert(strip.contains("Content-Type: application/octet-stream\r\n") && strip.contains("X-Strip-Slices: 512\r\n") && strip.contains("ETag: \""));
+    const qsizetype tag_at = strip.indexOf("ETag: ") + 6;
+    const QByteArray strip_tag = strip.mid(tag_at, strip.indexOf("\r\n", tag_at) - tag_at);
+    const QByteArray kept_strip = call("GET", strip_path, token, {}, "If-None-Match: " + strip_tag + "\r\n");
+    assert(status(kept_strip) == 304 && payload(kept_strip).isEmpty() && kept_strip.contains("ETag: " + strip_tag));
+    assert(status(call("GET", strip_path, token, {}, "If-None-Match: \"old\"\r\n")) == 200);
+    for (const QByteArray bad : {"99999", "x", "", "-1"}) assert(status(call("GET", "/api/sync/strip?id=" + bad, token)) == 404);
     assert(status(cover) == 200 && cover.contains("Content-Type: image/jpeg") && QImage::fromData(payload(cover), "JPEG").size() == QSize(64, 64));
     assert(QImage::fromData(payload(call("GET", "/api/cover?id=" + QByteArray::number(three) + "&size=99999", token))).width() == 800);
     const auto etag_of = [](const QByteArray& reply) {

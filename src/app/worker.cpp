@@ -12,6 +12,7 @@
 #include <map>
 
 #include "analysis/analysis.h"
+#include "analysis/strip.h"
 #include "app/lists.h"
 #include "app/mpris.h"
 
@@ -174,10 +175,11 @@ void Worker::run() {
 
 void Worker::analyse_all(Library& lib) {
     todo_ = lib.unanalysed();
-    taken_ = done_ = 0;
-    if (todo_.empty()) return;
+    strips_ = lib.unstriped();  // songs analysed before there were strips: only the strip, quietly, after the rest
+    taken_ = done_ = strips_taken_ = 0;
+    if (todo_.empty() && strips_.empty()) return;
     const int total = static_cast<int>(todo_.size());
-    post([this, total] { emit analysing(0, total); });
+    if (total) post([this, total] { emit analysing(0, total); });
     for (unsigned i = 0; i < kAnalysts; ++i)
         analysts_.emplace_back([this, total] {
             be_nice(19);
@@ -185,15 +187,25 @@ void Worker::analyse_all(Library& lib) {
                 Library own(db_);
                 for (std::size_t n; !cancel_analysis_ && (n = taken_++) < todo_.size();) {
                     const Track& t = todo_[n];
-                    std::string error;
-                    const auto f = analyse(t.path, &error, &cancel_analysis_);
+                    std::string error, strip;
+                    const auto f = analyse(t.path, &error, &cancel_analysis_, &strip);
                     if (cancel_analysis_) return;
-                    if (f) own.set_features(t.id, *f);
-                    else if (::access(t.path.c_str(), R_OK) == 0 && error.find("not installed") == std::string::npos)
+                    if (f) {
+                        own.set_features(t.id, *f);
+                        own.set_strip(t.id, strip);
+                    } else if (::access(t.path.c_str(), R_OK) == 0 && error.find("not installed") == std::string::npos) {
                         own.set_analysis_failed(t.id, error);  // a missing disk or ffmpeg can come back without the file changing
+                    }
                     const int done = static_cast<int>(++done_);
                     post([this, done, total] { emit analysing(done, total); });
                     if (done == total || done % 100 == 0) refresh();
+                }
+                for (std::size_t n; !cancel_analysis_ && (n = strips_taken_++) < strips_.size();) {
+                    const Track& t = strips_[n];
+                    const std::string strip = colour_strip(t.path, &cancel_analysis_);
+                    if (cancel_analysis_) return;
+                    // An unreadable file gets an empty strip and is not tried again until it changes, unless only its disk is gone.
+                    if (!strip.empty() || ::access(t.path.c_str(), R_OK) == 0) own.set_strip(t.id, strip);
                 }
             } catch (const std::exception& e) {
                 post([this, text = QString::fromUtf8(e.what())] { emit failed(text); });

@@ -484,7 +484,7 @@ Party::Reply Party::handle(const QByteArray& method, const QByteArray& target, c
     const bool get = method == "GET";
     // api stays 1: every call of 1 answers as before. A phone uses what `features` lists, and an older offbeat lists nothing.
     if (path == "/api/hello" && get)
-        return {200, json({{"app", "offbeat"}, {"version", OFFBEAT_VERSION}, {"api", 1}, {"features", QJsonArray{"wait", "gzip", "etag", "digest", "keep-alive", "sent_at"}}})};
+        return {200, json({{"app", "offbeat"}, {"version", OFFBEAT_VERSION}, {"api", 1}, {"features", QJsonArray{"wait", "gzip", "etag", "digest", "keep-alive", "sent_at", "strip"}}})};
     if (phones_ && (path == "/api/pair" || path == "/api/unpair" || path == "/api/cover" || path == "/api/history" || path == "/api/likes" || path.startsWith("/api/remote/") ||
                     path.startsWith("/api/sync/")))
         return phone(method, path, query, headers, body, peer);
@@ -584,6 +584,7 @@ Party::Reply Party::phone(const QByteArray& method, const QByteArray& path, cons
         if (get && path == "/api/sync/catalog") return sync_catalog(headers.value("if-none-match"));
         if (get && path == "/api/sync/file") return sync_file(query, headers);
         if (get && path == "/api/sync/lyrics") return sync_lyrics(query);
+        if (get && path == "/api/sync/strip") return sync_strip(query, headers.value("if-none-match"));
         if (!get && path == "/api/history") return history(body);
         if (get && path == "/api/likes") {
             QJsonArray ids;
@@ -739,6 +740,20 @@ Party::Reply Party::cover(const QByteArray& query, const QByteArray& seen) const
     out.open(QIODevice::WriteOnly);
     if (!image.convertToFormat(QImage::Format_RGB32).save(&out, "JPEG", 85)) return error(500, "No JPEG writer");
     return {200, jpeg, "image/jpeg", {}, "ETag: " + etag + "\r\n", {}, 0, "private, no-cache"};
+}
+
+// Any song of the library, as for covers: the remote shows the playing song's strip too.
+Party::Reply Party::sync_strip(const QByteArray& query, const QByteArray& seen) const {
+    bool number = false;
+    const TrackId id = QUrlQuery(QString::fromUtf8(query)).queryItemValue("id").toLongLong(&number);
+    if (!number || !catalog_.now().index.contains(id)) return error(404, "No such song");
+    const std::string rgb = lib_.strip(id);
+    if (rgb.empty()) return error(404, "No strip");  // not made yet, or the file could not be read
+    const QByteArray bytes(rgb.data(), static_cast<qsizetype>(rgb.size()));
+    const QByteArray etag = quoted(QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex().left(24));
+    const QByteArray headers = "ETag: " + etag + "\r\nX-Strip-Slices: " + QByteArray::number(bytes.size() / 3) + "\r\n";
+    if (seen == etag) return {304, {}, "application/octet-stream", {}, headers, {}, 0, "private, no-cache"};
+    return {200, bytes, "application/octet-stream", {}, headers, {}, 0, "private, no-cache"};
 }
 
 // The same lists, in the same order, as "Send to phone…" with everything ticked, so that both lay songs out alike.

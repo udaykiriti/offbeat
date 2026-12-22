@@ -1,6 +1,10 @@
 #include "app/playerbar.h"
 
 #include <QActionGroup>
+#include <QApplication>
+#include <QGuiApplication>
+#include <QPainterPath>
+#include <QStyleHints>
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QMouseEvent>
@@ -8,44 +12,89 @@
 #include <QStyle>
 #include <QStyleOptionSlider>
 #include <algorithm>
+#include <cmath>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+#include <QAccessibilityHints>
+#endif
 
 namespace offbeat {
 
+namespace {
+
+bool reduce_motion() {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    return QGuiApplication::styleHints()->accessibility()->motionPreference() == Qt::MotionPreference::ReducedMotion;
+#else
+    return false;
+#endif
+}
+
+}  // namespace
+
 Spectrum::Spectrum(const Player& player, QWidget* parent) : QWidget(parent), player_(player) {
-    setFixedSize(kBands * 5, 30);
+    setFixedSize(kBands * 5 - 2, 30);
     setAttribute(Qt::WA_TransparentForMouseEvents);
 }
 
 void Spectrum::set_running(bool on) {
     running_ = on;
-    if (on && !timer_) timer_ = startTimer(33);
+    wake();
 }
 
-void Spectrum::timerEvent(QTimerEvent*) {
-    if (!isVisible() || window()->isMinimized()) return;
+void Spectrum::showEvent(QShowEvent*) {
+    if (watched_ != window()) {  // minimising is a state change of the window, not always a hide of this widget
+        if (watched_) watched_->removeEventFilter(this);
+        (watched_ = window())->installEventFilter(this);
+    }
+    wake();
+}
+
+bool Spectrum::eventFilter(QObject* o, QEvent* e) {
+    if (e->type() == QEvent::WindowStateChange || e->type() == QEvent::Hide || e->type() == QEvent::Show) wake();
+    return QWidget::eventFilter(o, e);
+}
+
+void Spectrum::wake() {
+    const bool seen = isVisible() && !window()->isMinimized();
+    if (seen && running_ && !timer_) timer_ = startTimer(33);  // 30 a second
+    if (!seen && timer_) {
+        killTimer(timer_);
+        timer_ = 0;
+    }
+}
+
+void Spectrum::step() {
     float now[kBands] = {}, highest = 0;
     if (running_) player_.levels(now, kBands);
     for (int i = 0; i < kBands; ++i) {
         shown_[i] = std::max(std::clamp(now[i], 0.f, 1.f), shown_[i] * 0.86f);  // falls softly
-        highest = std::max(highest, shown_[i]);
+        if (shown_[i] >= peak_[i]) {
+            peak_[i] = shown_[i];
+            hold_[i] = 15;  // half a second
+        } else if (hold_[i] > 0) {
+            --hold_[i];
+        } else {
+            peak_[i] = std::max(shown_[i], peak_[i] - 0.03f);
+        }
+        highest = std::max(highest, peak_[i]);
     }
     update();
-    if (!running_ && highest < 0.02f) {  // at rest: no more wake-ups
+    if (!running_ && highest < 0.02f && timer_) {  // at rest: no more wake-ups
         killTimer(timer_);
         timer_ = 0;
     }
 }
 
 void Spectrum::paintEvent(QPaintEvent*) {
+    // Plain rectangles: without antialiasing a frame costs a fifth; at 3 pixels wide nobody sees round corners.
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
+    const double room = height() - 4;  // the peaks sit above the bars
+    QColor c = colour::accent;
     for (int i = 0; i < kBands; ++i) {
-        QColor c = colour::accent;
         c.setAlphaF(0.35f + 0.65f * shown_[i]);
-        p.setBrush(c);
-        const double h = 3 + shown_[i] * (height() - 3);
-        p.drawRoundedRect(QRectF(i * 5, height() - h, 3, h), 1.5, 1.5);
+        const int h = static_cast<int>(3 + shown_[i] * (room - 3));
+        p.fillRect(i * 5, height() - h, 3, h, c);
+        if (peak_[i] > shown_[i] + 0.04f) p.fillRect(i * 5, height() - 5 - static_cast<int>(peak_[i] * (room - 3)), 3, 2, colour::accent);
     }
 }
 
@@ -57,6 +106,151 @@ void JumpSlider::mousePressEvent(QMouseEvent* e) {
         setSliderPosition(QStyle::sliderValueFromPosition(minimum(), maximum(), static_cast<int>(e->position().x()) - handle / 2, width() - handle));
     }
     QSlider::mousePressEvent(e);  // now the handle is under the mouse and can be dragged
+}
+
+QString hover_label(double at, double now) {
+    const long d = std::lround(std::max(0.0, at)) - std::lround(std::max(0.0, now));  // as the two times read
+    return minutes(at) + QString::fromUtf8(" · ") + (d < 0 ? QString::fromUtf8("−") : QString("+")) + minutes(static_cast<double>(std::abs(d)));
+}
+
+namespace {
+
+class Bubble : public QWidget {  // floats above the seek bar, on the window, so that nothing clips it
+public:
+    using QWidget::QWidget;
+    void set_text(const QString& t) {
+        text_ = t;
+        font_ = QApplication::font();  // its own, not the style sheet's: it is measured here
+        font_.setPointSizeF(9);  // a little under the 10.5 pt of style.qss
+        font_.setWeight(QFont::DemiBold);
+        const QFontMetrics m(font_);
+        resize(m.horizontalAdvance(t) + 18, m.height() + 8);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(colour::accent);
+        p.drawRoundedRect(QRectF(rect()), height() / 2.0, height() / 2.0);
+        p.setPen(colour::on_accent);
+        p.setFont(font_);
+        p.drawText(rect(), Qt::AlignCenter, text_);
+    }
+
+private:
+    QString text_;
+    QFont font_;
+};
+
+}  // namespace
+
+SeekBar::SeekBar(QWidget* parent) : JumpSlider(Qt::Horizontal, parent) {
+    setMouseTracking(true);
+    glide_.setDuration(90);
+    glide_.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&glide_, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
+        if (bubble_) bubble_->move(v.toPoint());
+    });
+}
+
+void SeekBar::set_strip(std::string rgb) {
+    if (rgb.size() % 3) rgb.clear();
+    if (rgb == rgb_) return;
+    rgb_ = std::move(rgb);
+    made_for_ = QColor();
+    update();
+}
+
+int SeekBar::handle() const {
+    QStyleOptionSlider o;
+    initStyleOption(&o);
+    return style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderHandle, this).width();
+}
+
+double SeekBar::seconds_at(int x) const {
+    const int h = handle();
+    return QStyle::sliderValueFromPosition(minimum(), maximum(), x - h / 2, width() - h) / 1000.0;
+}
+
+void SeekBar::mouseMoveEvent(QMouseEvent* e) {
+    hover(static_cast<int>(e->position().x()));
+    JumpSlider::mouseMoveEvent(e);
+}
+
+void SeekBar::hover(int x) {
+    if (maximum() <= minimum() || !isEnabled()) return leave();
+    if (!bubble_) {
+        bubble_ = new Bubble(window());
+        bubble_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    const double at = seconds_at(x);
+    static_cast<Bubble*>(bubble_)->set_text(hover_label(at, value() / 1000.0));
+    const int h = handle(), cx = QStyle::sliderPositionFromValue(minimum(), maximum(), static_cast<int>(at * 1000), width() - h) + h / 2;
+    QPoint to = mapTo(window(), QPoint(cx - bubble_->width() / 2, -bubble_->height() - 4));
+    to.setX(std::clamp(to.x(), 4, std::max(4, window()->width() - bubble_->width() - 4)));
+    const bool was = bubble_->isVisible();
+    bubble_->raise();
+    bubble_->show();
+    if (animated_ && was) {
+        glide_.stop();
+        glide_.setStartValue(bubble_->pos());
+        glide_.setEndValue(to);
+        glide_.start();
+    } else {
+        bubble_->move(to);
+    }
+}
+
+void SeekBar::leave() {
+    glide_.stop();
+    if (bubble_) bubble_->hide();
+}
+
+void SeekBar::paintEvent(QPaintEvent* e) {
+    if (rgb_.empty() || !isEnabled() || maximum() <= minimum()) return JumpSlider::paintEvent(e);  // the look from style.qss
+    const bool light = colour::window.lightness() > 128;
+    if (made_for_ != colour::outline) {  // new strip or new theme
+        made_for_ = colour::outline;
+        const int n = static_cast<int>(rgb_.size() / 3);
+        strip_ = QImage(n, 1, QImage::Format_RGB32);
+        const auto u = [&](std::size_t i) { return static_cast<unsigned char>(rgb_[i]); };
+        for (int i = 0; i < n; ++i) {
+            const int r = u(3 * i), g = u(3 * i + 1), b = u(3 * i + 2), top = std::max({r, g, b});
+            // Its hue at full strength, darker on a light page so that it stands out there; silence is the groove.
+            const double k = top ? (light ? 0.7 : 1.0) * 255 / top : 0, m = std::pow(top / 255.0, 0.8);
+            const QColor& o = colour::outline;
+            const auto mix = [&](int base, int hue) { return std::clamp(static_cast<int>(base + (hue * k - base) * m), 0, 255); };
+            strip_.setPixel(i, 0, qRgb(mix(o.red(), r), mix(o.green(), g), mix(o.blue(), b)));
+        }
+    }
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const int h = handle();
+    const QRectF bar(h / 2.0, height() / 2.0 - 3, width() - h, 6);
+    const double head = QStyle::sliderPositionFromValue(minimum(), maximum(), sliderPosition(), width() - h) + h / 2.0;
+    QPainterPath round;
+    round.addRoundedRect(bar, 3, 3);
+    p.setClipPath(round);
+    p.setOpacity(0.38);  // still to come
+    p.drawImage(bar, strip_);
+    p.setOpacity(1);
+    p.setClipRect(QRectF(bar.left(), bar.top(), head - bar.left(), bar.height()), Qt::IntersectClip);
+    p.drawImage(bar, strip_);
+    p.setClipping(false);
+    const bool on = hasFocus() || underMouse() || isSliderDown();
+    if (hasFocus()) {  // the keyboard is here: arrows and Page keys seek
+        p.setPen(QPen(colour::accent, 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(bar.adjusted(-3, -3, 3, 3), 6, 6);
+    }
+    // The playhead, ringed in the page colour so that it stays clear over any colour of the strip.
+    p.setPen(QPen(colour::window, 2));
+    p.setBrush(on ? colour::accent : colour::text);
+    p.drawEllipse(QPointF(head, height() / 2.0), 6, 6);
 }
 
 void Elided::paintEvent(QPaintEvent*) {
@@ -125,7 +319,7 @@ PlayerBar::PlayerBar(Controller& controller, const Player& player, Shared& share
         l->setFixedWidth(52);
     }
     elapsed_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    seek_ = new JumpSlider(Qt::Horizontal);
+    seek_ = new SeekBar;
     seek_->setAccessibleName(tr("Position in the song"));
     seek_->setSingleStep(5000);
     seek_->setPageStep(15000);
@@ -217,6 +411,9 @@ PlayerBar::PlayerBar(Controller& controller, const Player& player, Shared& share
     });
     connect(&sleep_, &SleepTimer::changed, this, &PlayerBar::show_sleep);
     connect(&shared_.covers, &Covers::loaded, this, &PlayerBar::show_song);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::motionPreferenceChanged, this, [this] { set_animations(animations_); });
+#endif
     show_song();
     show_state();
     show_sleep();
@@ -237,6 +434,16 @@ void PlayerBar::show_sleep() {
         sleep_left_->setText(left);
         sleep_left_->setAccessibleName(tr("Sleep timer pauses in %1").arg(left));
     }
+}
+
+void PlayerBar::set_animations(bool on) {
+    animations_ = on;
+    seek_->set_animated(on && !reduce_motion());
+    show_spectrum();
+}
+
+void PlayerBar::show_spectrum() {
+    spectrum_->setVisible(animations_ && !reduce_motion() && width() > 1080);  // the song's name needs the room more
 }
 
 void PlayerBar::show_page(bool queue, bool lyrics) {
@@ -266,6 +473,10 @@ void PlayerBar::show_song() {
     }
     p.end();
     cover_->setPixmap(pixmap);
+    if (!t || t->id != strip_for_ || !seek_->has_strip()) {  // a strip made meanwhile comes with the next snapshot
+        strip_for_ = t ? t->id : 0;
+        seek_->set_strip(t && strip_of ? strip_of(t->id) : std::string());
+    }
     show_liked();
     tick();
 }

@@ -112,6 +112,7 @@ private:
     std::optional<Track> sync_track(const QByteArray& query) const;  // a song of the catalog, by ?id=
     Reply sync_file(const QByteArray& query, const QHash<QByteArray, QByteArray>& headers, bool hashed = false);
     Reply sync_lyrics(const QByteArray& query) const;
+    Reply sync_strip(const QByteArray& query, const QByteArray& seen) const;
     Reply history(const QByteArray& body);
     Reply add(const QByteArray& body, const QString& name, const QHostAddress& peer);
     static Reply error(int status, const char* text);

@@ -138,6 +138,13 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
     if (output == Player::Output::device) connect(new Outputs(this), &Outputs::changed, equaliser_, &EqPage::set_output);
     for (QWidget* page : {make_home(), make_library(), make_songs(), make_queue(), make_settings(), static_cast<QWidget*>(lyrics_), static_cast<QWidget*>(equaliser_), static_cast<QWidget*>(duplicates_)}) pages_->addWidget(page);
     bar_ = new PlayerBar(controller_, player_, shared_);
+    bar_->strip_of = [this](TrackId id) {
+        std::string rgb;
+        guarded([&] { rgb = lib_.strip(id); });
+        return rgb;
+    };
+    bar_->set_animations(lib_.setting("animations", "1") == "1");
+    bar_->show_song();
     auto* middle = new QHBoxLayout;
     middle->setSpacing(0);
     middle->addWidget(make_sidebar());
@@ -629,8 +636,26 @@ QWidget* Window::make_settings() {
     });
     connect(rescan, &QPushButton::clicked, this, [this] { set_folders(folders()); });
 
+    const auto add_switch = [&](const QString& text, const QString& hint, const char* key, auto apply) {
+        auto* s = new Switch(text);
+        s->setChecked(lib_.setting(key, "1") == "1");
+        apply(s->isChecked());
+        auto* about = label(hint, "dim");
+        about->setContentsMargins(54, 0, 0, 0);
+        auto* both = new QVBoxLayout;
+        both->setSpacing(0);
+        both->addWidget(s, 0, Qt::AlignLeft);
+        both->addWidget(about);
+        v->addLayout(both);
+        connect(s, &QCheckBox::toggled, this, [this, key, apply](bool on) {
+            apply(on);
+            guarded([&] { lib_.set_setting(key, on ? "1" : "0"); });
+        });
+    };
     v->addSpacing(24);
     make_appearance(v);
+    add_switch(tr("Animations"), tr("The spectrum beside the volume, and the time bubble gliding along the seek bar"), "animations",
+               [this](bool on) { if (bar_) bar_->set_animations(on); });
     v->addSpacing(24);
     v->addWidget(label(tr("Playback"), "section"));
     auto* fade = new QHBoxLayout;
@@ -656,22 +681,6 @@ QWidget* Window::make_settings() {
         use_fade(s);
         guarded([&] { lib_.set_setting("crossfade", std::to_string(s)); });
     });
-    const auto add_switch = [&](const QString& text, const QString& hint, const char* key, auto apply) {
-        auto* s = new Switch(text);
-        s->setChecked(lib_.setting(key, "1") == "1");
-        apply(s->isChecked());
-        auto* about = label(hint, "dim");
-        about->setContentsMargins(54, 0, 0, 0);
-        auto* both = new QVBoxLayout;
-        both->setSpacing(0);
-        both->addWidget(s, 0, Qt::AlignLeft);
-        both->addWidget(about);
-        v->addLayout(both);
-        connect(s, &QCheckBox::toggled, this, [this, key, apply](bool on) {
-            apply(on);
-            guarded([&] { lib_.set_setting(key, on ? "1" : "0"); });
-        });
-    };
     add_switch(tr("Even loudness"), tr("Brings quiet and loud songs to the same level, from the next song on"), "even_loudness",
                [this](bool on) { controller_.set_even_loudness(on); });
     add_switch(tr("Autoplay"), tr("Goes on with similar songs when the queue ends"), "autoplay", [this](bool on) { controller_.set_autoplay(on); });

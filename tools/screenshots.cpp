@@ -10,11 +10,13 @@
 #include <QListWidget>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSlider>
 #include <QThread>
 #include <cstdio>
 #include <random>
 
 #include "app/app.h"
+#include "app/playerbar.h"
 #include "app/window.h"
 
 using namespace offbeat;
@@ -142,7 +144,25 @@ int main(int argc, char** argv) {
     c.seek(37);
     settle(1000);
 
+    // The player bar close up, the seek bar hovered: its colour strip and time bubble.
+    const auto shoot_bar = [&](const char* name) {
+        auto* bar = w.findChild<PlayerBar*>();
+        SeekBar* seek = nullptr;
+        for (auto* c : bar->findChildren<QSlider*>())
+            if (auto* s = dynamic_cast<SeekBar*>(c)) seek = s;
+        settle();
+        seek->set_animated(false);
+        seek->hover(seek->width() * 7 / 10);
+        settle(200);
+        const QRect r(0, bar->y() - 40, w.width(), bar->height() + 40);
+        const QImage image = w.grab(r).toImage();
+        seek->leave();
+        seek->set_animated(true);
+        if (!image.save(out + name)) throw std::runtime_error(std::string("could not save ") + name);
+        std::printf("%s %dx%d\n", name, image.width(), image.height());
+    };
     w.go(Window::home);
+    shoot_bar("seekbar-dark.png");
     shoot("screenshot.png");
     w.go(Window::library);
     find<QAbstractButton>(&w, "Albums")->click();
@@ -186,6 +206,9 @@ int main(int argc, char** argv) {
     find<QAbstractButton>(&w, "Light")->click();
     w.go(Window::home);
     shoot("light.png");
+    shoot_bar("seekbar-light.png");
+    find<QAbstractButton>(&w, "AMOLED black")->click();
+    shoot_bar("seekbar-black.png");
     find<QAbstractButton>(&w, "Dark")->click();  // as it was
     return 0;
 }
