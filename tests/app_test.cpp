@@ -846,6 +846,7 @@ void test_phone_app(const fs::path& dir) {
     // Search and covers.
     const QByteArray found = call("GET", "/api/remote/search?q=band", token);
     assert(status(found) == 200 && body(found)["results"].toArray().size() == 2 && !found.contains("path"));
+    assert(body(call("GET", "/api/remote/search?q=band+one", token))["results"].toArray().size() == 1);  // a form-encoded space, as Android sends it
     assert(status(call("GET", "/api/cover?id=" + QByteArray::number(one), token)) == 404 && status(call("GET", "/api/cover?id=99999", token)) == 404);
     const QByteArray cover = call("GET", "/api/cover?id=" + QByteArray::number(three) + "&size=64", token);
     assert(status(cover) == 200 && cover.contains("Content-Type: image/jpeg") && QImage::fromData(payload(cover), "JPEG").size() == QSize(64, 64));

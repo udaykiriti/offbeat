@@ -57,6 +57,9 @@ QString clean(const QString& text) {
     return name.simplified();
 }
 
+// ?q=: a + is a space (Android's URLEncoder); the party page sends %20, and %2B for a +.
+QString words(const QByteArray& query) { return QUrlQuery(QString::fromUtf8(QByteArray(query).replace('+', "%20"))).queryItemValue("q", QUrl::FullyDecoded); }
+
 QString qs(const std::string& s) { return QString::fromStdString(s); }
 QString file_name(const std::string& path) { return QFile::decodeName(QByteArray::fromStdString(path)); }
 qint64 mtime(const std::string& path) { return QFileInfo(file_name(path)).lastModified().toSecsSinceEpoch(); }
@@ -342,7 +345,7 @@ Party::Reply Party::handle(const QByteArray& method, const QByteArray& target, c
     const QString name = guest(headers);
     if (name.isEmpty()) return error(403, "Join first");
     if (path == "/api/now") return now();
-    if (path == "/api/search") return search(QUrlQuery(QString::fromUtf8(query)).queryItemValue("q", QUrl::FullyDecoded));
+    if (path == "/api/search") return search(words(query));
     return add(body, name, peer);
 }
 
@@ -422,7 +425,7 @@ Party::Reply Party::phone(const QByteArray& method, const QByteArray& path, cons
             emit phones_changed();
             return {200, json({{"ok", true}})};
         }
-        if (get && path == "/api/remote/search") return search(QUrlQuery(QString::fromUtf8(query)).queryItemValue("q", QUrl::FullyDecoded), "results");
+        if (get && path == "/api/remote/search") return search(words(query), "results");
         if (get && path == "/api/cover") return cover(query);
         if (get && path == "/api/sync/catalog") return sync_catalog();
         if (get && path == "/api/sync/file") return sync_file(query, headers);
