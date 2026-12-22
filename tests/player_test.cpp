@@ -15,7 +15,9 @@
 #include <random>
 #include <thread>
 
+#include "analysis/fft.h"
 #include "decode/decode.h"
+#include "player/tap.h"
 
 using namespace offbeat;
 
@@ -324,7 +326,9 @@ void loudness_and_levels() {
     float bands[32];
     p.levels(bands, 32);
     const auto top = std::max_element(bands, bands + 32) - bands;
-    assert(top == static_cast<int>(32 * std::log(1000.0 / 40) / std::log(400.0)) && bands[top] > 0.9F && bands[0] < 0.2F);
+    const auto edge = log_bands(32, 40, 16000, kRate / 2048.0, 1025);
+    const auto bin = static_cast<std::size_t>(std::lround(1000 / (kRate / 2048.0)));
+    assert(edge[static_cast<std::size_t>(top)] <= bin && bin < edge[static_cast<std::size_t>(top) + 1] && bands[top] > 0.9F && bands[0] < 0.2F);
     p.play({2, loud, 1});
     const auto y = pull(p, 2);
     assert(near(*std::max_element(y.begin() + kRate, y.end()), 0.8, 1e-3));
@@ -338,6 +342,46 @@ void loudness_and_levels() {
     p.levels(bands, 32);
     assert(*std::max_element(bands, bands + 32) == 0);
     p.levels(nullptr, 0);
+}
+
+// One writer as fast as it can go, three readers: a copy that says it is whole is a run of the writer's numbers,
+// the newest at most a block behind; one that was overtaken says so.
+void tap() {
+    static Tap<4096> t;
+    float first[8];
+    assert(t.latest(first, 8) && std::all_of(first, first + 8, [](float v) { return v == 0; }));  // nothing yet: zeros
+    constexpr int kBlocks = 20000, kBlock = 512;
+    std::atomic<bool> done = false;
+    std::atomic<int> whole = 0, torn = 0;
+    std::thread writer([&] {
+        float n = 1;  // exact in a float up to 2^24
+        for (int b = 0; b < kBlocks; ++b) {
+            t.begin(kBlock);
+            for (int i = 0; i < kBlock; ++i) t.put(n++);
+            t.publish();
+        }
+        done = true;
+    });
+    std::vector<std::thread> readers;
+    for (int r = 0; r < 3; ++r)
+        readers.emplace_back([&] {
+            std::vector<float> x(2048);
+            while (!done) {
+                if (!t.latest(x.data(), x.size())) {
+                    ++torn;
+                    continue;
+                }
+                ++whole;
+                for (std::size_t i = 1; i < x.size(); ++i) assert(x[i] == 0 || x[i] == x[i - 1] + 1);
+                assert(std::fmod(x.back(), kBlock) == 0);  // ends at a block's end: nothing half written is shown
+            }
+        });
+    writer.join();
+    for (auto& r : readers) r.join();
+    std::vector<float> x(4096);
+    assert(t.latest(x.data(), x.size()) && x.back() == float(kBlocks) * kBlock && x.front() == x.back() - 4095);
+    std::printf("tap: %d whole copies, %d overtaken\n", whole.load(), torn.load());
+    assert(whole > 0);
 }
 
 void equaliser() {
@@ -486,6 +530,7 @@ int main() {
     unreadable();
     damaged();
     loudness_and_levels();
+    tap();
     equaliser();
     storm();
     std::filesystem::remove_all(dir);

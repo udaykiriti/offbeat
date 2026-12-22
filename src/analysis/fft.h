@@ -1,5 +1,6 @@
 // Power spectrum of a real signal. The size must be a power of two, at least 4. One object per thread.
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
@@ -92,5 +93,20 @@ private:
     std::vector<std::size_t> rev_;
     std::vector<float> cos_, sin_, stage_cos_, stage_sin_;
 };
+
+// `count` bands spaced evenly in pitch from lo to hi Hz, as bins of an FFT whose bins are bin_hz apart: band b is
+// [edge[b], edge[b + 1]). Each band has at least one bin of its own, so the low bands, narrower than a bin, do not
+// repeat each other; the edges never pass `bins`, which must be more than count.
+inline std::vector<std::size_t> log_bands(int count, double lo, double hi, double bin_hz, std::size_t bins) {
+    std::vector<std::size_t> edge(static_cast<std::size_t>(std::max(count, 0)) + 1);
+    for (std::size_t b = 0; b < edge.size(); ++b) {
+        const double f = lo * std::pow(hi / lo, static_cast<double>(b) / count) / bin_hz;
+        edge[b] = static_cast<std::size_t>(std::lround(f));
+        if (b > 0) edge[b] = std::max(edge[b], edge[b - 1] + 1);
+    }
+    for (std::size_t b = edge.size(); b-- > 0;)  // too many for the room at the top: push them down
+        edge[b] = std::min(edge[b], b + 1 < edge.size() ? edge[b + 1] - 1 : bins);
+    return edge;
+}
 
 }  // namespace offbeat

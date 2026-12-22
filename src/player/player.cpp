@@ -14,6 +14,7 @@
 #include "analysis/fft.h"
 #include "miniaudio.h"
 #include "player/source.h"
+#include "player/tap.h"
 
 // Three threads. The control thread leaves orders in a mailbox. The worker opens and decodes files into one ring
 // buffer per song ("voice"). The callback mixes voices: it decides joins and fades sample by sample, so a song can be
@@ -127,8 +128,7 @@ struct Player::Impl {
     std::atomic<i64> pos{0}, length{0};
     std::array<Stamped, 1024> events{};  // shortcut: newer events are dropped when nobody polls for 1024, grow if poll() may pause
     std::atomic<std::uint64_t> ev_w{0}, ev_r{0};
-    std::array<std::atomic<float>, kScope> scope{};
-    std::atomic<std::uint64_t> scope_w{0};
+    Tap<kScope> scope;
 
     // Callback only.
     Voice* cur = nullptr;
@@ -242,7 +242,7 @@ struct Player::Impl {
             }
         }
 
-        std::uint64_t sw = scope_w.load(std::memory_order_relaxed);
+        scope.begin(n);
         for (std::size_t i = 0; i < n; ++i) {
             frozen = still && master <= 0;
             float l = 0, r = 0;
@@ -290,12 +290,12 @@ struct Player::Impl {
                 if (limit < 1) limit = std::min(1.0F, limit + (1 - limit) * 1e-4F + 1e-7F);
                 master = std::clamp(master + (still ? -1.0F : 1.0F) / kDeclick, 0.0F, 1.0F);
             }
-            scope[sw++ % kScope].store((l + r) / 2, std::memory_order_relaxed);
+            scope.put((l + r) / 2);
             vol += std::clamp(target - vol, -1.0F / (2 * kDeclick), 1.0F / (2 * kDeclick));
             out[2 * i] = l * vol;
             out[2 * i + 1] = r * vol;
         }
-        scope_w.store(sw, std::memory_order_release);
+        scope.publish();
 
         for (std::size_t i = 0; i < n_outs; ++i) outs[i]->taken.store(outs[i]->rd, std::memory_order_release);
         if (cur) cur->taken.store(cur->rd, std::memory_order_release);
@@ -672,19 +672,17 @@ void Player::levels(float* bands, int count) const {
     if (count <= 0) return;
     std::array<float, kFft> x;
     std::array<float, kFft / 2 + 1> p;
-    const auto w = d_->scope_w.load(std::memory_order_acquire);
-    for (std::size_t i = 0; i < kFft; ++i)
-        x[i] = d_->scope[(w + kScope - kFft + i) % kScope].load(std::memory_order_relaxed) * d_->window[i];
+    for (int tries = 0; !d_->scope.latest(x.data(), kFft) && tries < 3; ++tries) {}  // overtaken: the newest picture will do
+    for (std::size_t i = 0; i < kFft; ++i) x[i] *= d_->window[i];
     static thread_local Fft fft(kFft);
     fft.power(x.data(), p.data());
     constexpr double lo = 40, hi = 16000, bin = static_cast<double>(kRate) / kFft;
+    const std::vector<std::size_t> edge = log_bands(count, lo, hi, bin, p.size());
     for (int b = 0; b < count; ++b) {
-        const double f0 = lo * std::pow(hi / lo, static_cast<double>(b) / count) / bin;
-        const double f1 = lo * std::pow(hi / lo, static_cast<double>(b + 1) / count) / bin;
-        const auto first = static_cast<std::size_t>(std::lround(f0)), last = std::max(first + 1, static_cast<std::size_t>(std::lround(f1)));
-        const float top = *std::max_element(&p[first], &p[0] + std::min(last, p.size()));
+        const std::size_t first = edge[b], last = edge[b + 1];
+        const float top = *std::max_element(&p[first], &p[0] + last);
         // Music falls off by about 3 dB per octave; level that out so that the right side of the picture moves too.
-        const double db = 10 * std::log10(top + 1e-12) + 3 * std::log2((f0 + f1) / 2 * bin / 1000);
+        const double db = 10 * std::log10(top + 1e-12) + 3 * std::log2(static_cast<double>(first + last) / 2 * bin / 1000);
         bands[b] = static_cast<float>(std::clamp((db + 70) / 60, 0.0, 1.0));
     }
 }
