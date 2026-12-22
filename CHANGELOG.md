@@ -153,3 +153,12 @@ in all. A library file that cannot be read gives the phone an error instead of c
 in guest and phone names. A queue place that is not a whole number is refused instead of removing the next
 song. A guest's song that starts the queue now reads "Added by" too. "Send to phone…" and Wi-Fi sync cut
 folder and file names longer than 240 bytes, keeping the extension, instead of stopping the copy.
+
+## Phone app fixes
+Plays with long or non-Latin tags no longer stop the history for good: batches stay under offbeat's 256 KiB, and the
+upload never follows a redirect. Nothing leaves the phone off Wi-Fi or cable, so a home address over mobile data never
+gets the token. Playlist names are cut to 240 bytes as USB sync cuts them. Sync stops in time when Android 15 ends a
+long one. Pairing keeps its step and code when the phone turns, and a busy lookup before Android 14 is tried again. The
+Remote stops asking while the full player covers it, and the full player no longer opens by itself at the next song.
+After music access was refused twice the Player tab says where to allow it. A call ending no longer restarts a song
+paused during it. Tests: `./gradlew testDebugUnitTest` (long names, history size, redirects, off Wi-Fi).
