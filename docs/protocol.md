@@ -54,10 +54,10 @@ the same shape as party search.
 
 `GET /api/cover?id=<song id>&size=256` → JPEG, paired phones only. 404 when the song has no cover.
 
-## Reserved for later
+## Sync and history
 
-- `/api/sync/*`: Wi-Fi sync of songs and playlists to the phone (feature 12).
-- `/api/history`: likes and plays from the phone's own player sent back (feature 13).
+- `/api/sync/*`: Wi-Fi sync of songs and playlists to the phone (feature 12), in `protocol-sync.md`.
+- `/api/history`, `/api/likes`: plays and likes from the phone's own player (feature 13), in `protocol-history.md`.
 
 ## Errors
 
@@ -71,3 +71,21 @@ else on the same Wi-Fi who can read its traffic could read a token and control t
 device is removed in Settings. Tokens only control playback and read the library; they never change
 music files. The phone app refuses any address outside 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16,
 and offbeat answers only peers on its own subnet.
+
+## How offbeat answers (feature 14)
+- A pairing code serves one phone and is gone after it pairs or after 5 minutes. A wrong or old code is 401;
+  5 wrong codes from one address make pairing answer 429 for 60 s. The device name is cut to 40 characters.
+- `/api/hello` answers whenever the server runs, also with only party mode on.
+- `queue_remove` and `queue_move` count from the first song after the current one, as `queue` does.
+  Out of range is 400; a value that is not a number is 400; an unknown song id is 404. `seek` and `volume`
+  are clamped. `play_id` puts the song next and starts it.
+- A queue entry whose song left the library has empty title, artist and album.
+- Also 500 (library unreadable) and 416 with `Content-Range: bytes */size`.
+- Range: only `bytes=N-`. Any other form, or an If-Range that does not match the quoted
+  `ETag: "<size>-<mtime>"`, gets the whole file with 200.
+- Catalog paths are unique across all lists, made by the same code as USB sync.
+- History: an `id` that is null or unknown is matched by artist, title and length within 2 s, and only
+  when exactly one song fits; otherwise it counts for nothing but its `event_id` is still kept.
+  A bad `end`, `liked_change` or `event_id`, more than 500 entries or bad JSON make the batch 400.
+- `/api/history` alone takes bodies up to 256 KiB, and only with a valid token, checked before the body
+  is read.

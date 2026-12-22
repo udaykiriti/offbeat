@@ -132,7 +132,7 @@ private:
     Shared shared_{catalog_, covers_, {}, 0, false};
     Player player_;
     Controller controller_;
-    Party party_{controller_, catalog_};
+    Party party_{controller_, catalog_, lib_};
     std::vector<Playlist> playlists_;
     std::map<std::int64_t, QImage> playlist_images_;  // read once; null for a playlist without one
     std::vector<Group> albums_, artists_;

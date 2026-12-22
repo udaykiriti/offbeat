@@ -67,8 +67,7 @@ every guest. Tests: in `app`.
 protocol it speaks with offbeat over the home Wi-Fi: pairing with a 6-digit code, then a token. The app
 shows what plays with its cover, has play, pause, skip, seek and volume, the queue with remove, and
 search to play or add songs. It asks once a second while open and not at all in the background, and it
-only talks to home network addresses. Sync and Player tabs are placeholders for what comes next. offbeat
-itself does not answer these calls yet; that comes with its LAN server. Tests: `./gradlew
+only talks to home network addresses. Sync and Player tabs are placeholders for what comes next. Tests: `./gradlew
 testDebugUnitTest` (client against a fake server, addresses, state parsing, errors).
 
 ## 12. Phone app: Wi-Fi sync
@@ -78,8 +77,7 @@ either way of copying skips what the other did. It runs as a foreground service 
 only on Wi-Fi and only to home network addresses. Songs already there with the same size are skipped; a
 broken download resumes with Range, and a file is published only when every byte arrived, else removed. A
 different file with the same name is left alone and nothing is ever deleted. sync-index.json remembers
-which offbeat song is where, for the phone player. `docs/protocol-sync.md` has the calls; offbeat itself
-does not answer them yet, that follows with its LAN server. Tests: in `./gradlew testDebugUnitTest`
+which offbeat song is where, for the phone player. `docs/protocol-sync.md` has the calls. Tests: in `./gradlew testDebugUnitTest`
 (catalog, plan, playlists against USB sync's, resume against a fake server, partials removed on a dropped
 connection and on cancel, the index).
 
@@ -90,7 +88,17 @@ lock-screen and Bluetooth controls, pauses for calls and when headphones come ou
 repeat. It asks to read music at first use, says why, and never changes or deletes a file; it also works
 without pairing. Every play is kept the way offbeat keeps its own (time heard, how it ended) together
 with heart changes, and sent in batches when the phone is paired and on Wi-Fi; entries leave the phone
-only after offbeat takes them. offbeat's side of `/api/history` (docs/protocol-history.md) follows, and
+only after offbeat takes them. `docs/protocol-history.md` has the calls; and
 songs that sync put on the phone are reported by offbeat id, others by artist, title and length. No lyrics: Android
 11 and later do not let an app read the .lrc files next to the songs. Tests: `./gradlew testDebugUnitTest`
 (time heard, m3u8 reading, queue, shuffle and repeat, history batches against a fake server that fails once).
+
+## 14. Phone app support
+Settings has a "Phone app" switch, remembered, and "Pair phone", which shows a new six-digit code that works
+once, for five minutes. A paired phone controls the player and the queue, searches the library, gets covers,
+copies liked songs and playlists over Wi-Fi with the same folders and names as "Send to phone…", resumes a
+broken download where it stopped, and sends back what it played and liked, counted like plays on this
+computer. Each phone has its own token; the library keeps only a SHA-256 of it, and "Remove" ends it. A
+party guest gets none of this, and party mode stays off unless switched on. The same limits hold as for
+party mode; only a paired phone's play history may be larger than 2 KiB. Songs go by library id only, and
+a phone gets only the songs of its lists. Tests: in `app`.

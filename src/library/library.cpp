@@ -49,6 +49,10 @@ constexpr const char* kMigrations[] = {
     )",
     "CREATE TABLE playlist_images(playlist INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE, image BLOB NOT NULL);",
     "CREATE TABLE fingerprints(track INTEGER PRIMARY KEY REFERENCES tracks(id), bits BLOB NOT NULL);",
+    R"(
+    CREATE TABLE devices(token_hash BLOB PRIMARY KEY, name TEXT NOT NULL, paired_at INTEGER NOT NULL);
+    CREATE TABLE phone_events(id TEXT PRIMARY KEY) WITHOUT ROWID;
+    )",
 };
 constexpr int kSchema = std::size(kMigrations);
 
@@ -451,6 +455,34 @@ std::unordered_set<TrackId> Library::liked() const {
     std::unordered_set<TrackId> all;
     for (Stmt s(db_, "SELECT track FROM liked"); s.step();) all.insert(s.integer(0));
     return all;
+}
+
+void Library::add_device(const Device& d) {
+    Stmt(db_, "INSERT OR REPLACE INTO devices(token_hash,name,paired_at) VALUES(?,?,?)", Bytes{d.token_hash}, d.name, d.paired_at).step();
+}
+
+std::vector<Device> Library::devices() const {
+    std::vector<Device> all;
+    for (Stmt s(db_, "SELECT token_hash,name,paired_at FROM devices ORDER BY paired_at, rowid"); s.step();) all.push_back({s.text(0), s.text(1), s.integer(2)});
+    return all;
+}
+
+void Library::remove_device(const std::string& token_hash) { Stmt(db_, "DELETE FROM devices WHERE token_hash=?", Bytes{token_hash}).step(); }
+
+int Library::add_phone_events(const std::vector<PhoneEvent>& events) {
+    Transaction t(db_);
+    Stmt take(db_, "INSERT OR IGNORE INTO phone_events(id) VALUES(?)");
+    int added = 0;
+    for (const PhoneEvent& e : events) {
+        take.run(e.id);
+        if (sqlite3_changes(db_) == 0) continue;  // taken before, maybe by a batch whose answer was lost
+        ++added;
+        if (e.play.track <= 0) continue;          // no such song here
+        if (e.play.seconds > 0) add_play(e.play);  // the same rule as for local plays
+        if (e.liked >= 0) set_liked(e.play.track, e.liked == 1);
+    }
+    t.commit();
+    return added;
 }
 
 std::vector<Playlist> Library::playlists() const {

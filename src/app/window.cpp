@@ -4,11 +4,13 @@
 #include <QBoxLayout>
 #include <QBuffer>
 #include <QCloseEvent>
+#include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QInputDialog>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
@@ -16,6 +18,7 @@
 #include <QShortcut>
 #include <QStandardPaths>
 #include <QTime>
+#include <QUrl>
 #include <algorithm>
 #include <filesystem>
 #include <map>
@@ -178,6 +181,16 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
     connect(bar_, &PlayerBar::volume_changed, this, [this](int v) {
         player_.set_volume(static_cast<float>(v) / 100);
         emit volume_changed(v);
+    });
+    party_.volume = [this] { return bar_->volume() / 100.0; };
+    party_.set_volume = [this](double v) { bar_->set_volume(qRound(v * 100)); };
+    connect(this, &Window::volume_changed, &party_, &Party::changed);
+    connect(&party_, &Party::history_added, this, [this] {  // plays and likes from the phone app
+        guarded([&] { shared_.liked = lib_.liked(); });
+        bar_->show_liked();
+        for (auto* t : {all_songs_, song_table_, queue_table_}) t->viewport()->update();
+        if (view_.kind == View::liked) fill_songs();
+        if (worker_) worker_->refresh();
     });
 
     const auto shortcut = [this](const QKeySequence& keys, auto f) { connect(new QShortcut(keys, this), &QShortcut::activated, this, f); };
@@ -647,6 +660,70 @@ QWidget* Window::make_settings() {
             return party_about->setText(tr("No home network found. Party mode works only on a private Wi-Fi or LAN."));
         }
         party_about->setText(tr("Open %1 on a phone on this Wi-Fi and enter the code %2").arg(party_.address(), party_.code()));
+    });
+
+    // The phone app: remembered, since a paired phone is meant to stay paired.
+    v->addSpacing(22);
+    v->addWidget(label(tr("Phone app"), "section"));
+    auto* phones = new Switch(tr("Phone app"));
+    const QString phones_hint = tr("The offbeat app on your phone controls this player, copies songs over Wi-Fi and sends back what it played");
+    auto* phones_about = label(phones_hint, "dim");
+    phones_about->setContentsMargins(54, 0, 0, 0);
+    phones_about->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    v->addWidget(phones, 0, Qt::AlignLeft);
+    v->addWidget(phones_about);
+    auto* paired = new QListWidget;
+    paired->setAccessibleName(tr("Paired phones"));
+    paired->setFixedHeight(90);
+    v->addWidget(paired);
+    auto* phone_row = new QHBoxLayout;
+    phone_row->setSpacing(10);
+    auto* pair = button(tr("Pair phone"), "secondary");
+    auto* unpair = button(tr("Remove"), "secondary");
+    phone_row->addWidget(pair);
+    phone_row->addWidget(unpair);
+    phone_row->addStretch();
+    v->addLayout(phone_row);
+    const auto show_paired = [this, paired] {
+        paired->clear();
+        guarded([&] {
+            for (const Device& d : lib_.devices()) {
+                const QString day = QLocale().toString(QDateTime::fromSecsSinceEpoch(d.paired_at).date(), QLocale::ShortFormat);
+                auto* item = new QListWidgetItem(tr("%1, paired on %2").arg(qs(d.name), day), paired);
+                item->setData(Qt::UserRole, QByteArray::fromStdString(d.token_hash));
+            }
+        });
+    };
+    show_paired();
+    connect(&party_, &Party::phones_changed, this, [show_paired, phones_about, phones_hint] {
+        show_paired();
+        phones_about->setText(phones_hint);  // the code is used up
+    });
+    connect(unpair, &QPushButton::clicked, this, [this, paired, show_paired] {
+        if (QListWidgetItem* item = paired->currentItem()) guarded([&] { lib_.remove_device(item->data(Qt::UserRole).toByteArray().toStdString()); });
+        show_paired();
+    });
+    connect(pair, &QPushButton::clicked, this, [this, phones_about] {
+        phones_about->setText(tr("In the offbeat app, enter %1 and the code %2. The code works once, for 5 minutes.")
+                                  .arg(QUrl(party_.address()).authority(), party_.pair_code()));
+    });
+    const auto use_phones = [this, phones, phones_about, phones_hint, pair](bool on) {
+        pair->setEnabled(on);
+        if (!on) {
+            party_.stop_phones();
+            return phones_about->setText(phones_hint);
+        }
+        if (party_.start_phones()) return phones_about->setText(phones_hint);
+        const QSignalBlocker quiet(phones);
+        phones->setChecked(false);
+        pair->setEnabled(false);
+        phones_about->setText(tr("No home network found. The phone app works only on a private Wi-Fi or LAN."));
+    };
+    phones->setChecked(lib_.setting("phone_app", "0") == "1");
+    use_phones(phones->isChecked());
+    connect(phones, &QCheckBox::toggled, this, [this, use_phones](bool on) {
+        use_phones(on);
+        guarded([&] { lib_.set_setting("phone_app", on ? "1" : "0"); });  // what the user wants, also while there is no network
     });
     v->addStretch();
     return page;

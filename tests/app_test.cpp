@@ -4,6 +4,8 @@
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QCryptographicHash>
+#include <QImage>
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QMimeData>
@@ -22,6 +24,7 @@
 #include "app/mpris.h"
 #include "app/party.h"
 #include "app/window.h"
+#include "app/worker.h"
 #include "wav.h"
 
 namespace fs = std::filesystem;
@@ -616,7 +619,8 @@ void test_party(const std::shared_ptr<const Snapshot>& base) {
     }
     for (const Track& t : snapshot->tracks) snapshot->search.push_back(fold(QString::fromStdString(t.title + '\n' + t.artist + '\n' + t.album)));
     Rig rig(snapshot);
-    Party party(rig.c, rig.catalog);
+    Library lib(":memory:");
+    Party party(rig.c, rig.catalog, lib);
     std::int64_t now = 1'000'000;
     party.clock = [&] { return now; };
     assert(party.start(QHostAddress::LocalHost, 8) && party.code().size() == 6);
@@ -691,6 +695,206 @@ void test_party(const std::shared_ptr<const Snapshot>& base) {
     party.stop();
 }
 
+// --- the phone app -----------------------------------------------------------------------------------------
+
+void test_phone_app(const fs::path& dir) {
+    const fs::path music = dir / "app-music";
+    fs::create_directories(music / "covered");
+    write_wav(music / "one.wav", "One", "Band", "Album", 30);  // big enough to go in several chunks
+    write_wav(music / "two.wav", "Two", "Band", "Album", 2);
+    write_wav(music / "covered/three.wav", "Three", "", "", 1);
+    write_wav(music / "four.wav", "Four", "Other", "", 1);  // in no list: never served
+    QImage art(300, 200, QImage::Format_RGB32);
+    art.fill(Qt::red);
+    assert(art.save(QString::fromStdString((music / "covered/cover.jpg").string())));
+    const std::string db = (dir / "phone-app.db").string();
+    Library lib(db);
+    lib.scan({music.string()});
+    Rig rig(make_snapshot(lib, 0));
+    const auto id = [&](const char* title) {
+        for (const Track& t : rig.catalog.now().tracks)
+            if (t.title == title) return t.id;
+        std::abort();
+    };
+    const TrackId one = id("One"), two = id("Two"), three = id("Three"), four = id("Four");
+    lib.set_liked(one, true);
+    lib.set_playlist_tracks(lib.create_playlist("Road: trip"), {two, one, three});
+
+    auto party = std::make_unique<Party>(rig.c, rig.catalog, lib);
+    std::int64_t now = 1'000'000;
+    double volume = 0.5;
+    const auto setup = [&] {
+        party->clock = [&] { return now; };
+        party->volume = [&] { return volume; };
+        party->set_volume = [&](double v) { volume = v; };
+    };
+    setup();
+    assert(party->start_phones(QHostAddress::LocalHost, 8));
+    const auto port = static_cast<quint16>(QUrl(party->address()).port());
+    const auto call = [&](const QByteArray& method, const QByteArray& path, const QByteArray& token = {}, const QByteArray& body = {},
+                          const QByteArray& more = {}) {
+        QByteArray r = method + ' ' + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port) + "\r\n" + more;
+        if (!token.isEmpty()) r += "Authorization: Bearer " + token + "\r\n";
+        if (method == "POST") r += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
+        return http(port, r + "\r\n" + body);
+    };
+    const auto payload = [](const QByteArray& reply) { return reply.mid(reply.indexOf("\r\n\r\n") + 4); };
+    const auto pair = [&](const QString& code, const QString& device = "Pixel 8") {
+        return call("POST", "/api/pair", {}, QJsonDocument(QJsonObject{{"code", code}, {"device", device}}).toJson());
+    };
+
+    // Hello without a token; party routes stay off while only the phone app is on.
+    const QByteArray hello = call("GET", "/api/hello");
+    assert(status(hello) == 200 && body(hello)["app"] == "offbeat" && body(hello)["api"] == 1);
+    assert(status(call("GET", "/")) == 404 && status(call("GET", "/api/remote/state")) == 401);
+
+    // Pairing: no code yet, five wrong ones lock out, a code works once and for 5 minutes.
+    assert(status(pair("123456")) == 401);
+    const QString code = party->pair_code(), wrong = code == "000000" ? "111111" : "000000";
+    for (int i = 0; i < 4; ++i) assert(status(pair(wrong)) == 401);  // five with the one above
+    assert(status(pair(code)) == 429);
+    now += 61'000;
+    const QByteArray paired = pair(code, "  <Pixel> 8 ");
+    const QByteArray token = body(paired)["token"].toString().toLatin1();
+    assert(status(paired) == 200 && token.size() == 32 && !body(paired)["host_name"].toString().isEmpty());
+    assert(status(pair(code)) == 401);  // used up
+    const QString old = party->pair_code();
+    now += 5 * 60'000 + 1;
+    assert(status(pair(old)) == 401);
+    const QByteArray second = body(pair(party->pair_code(), "Old phone"))["token"].toString().toLatin1();
+    const auto devices = lib.devices();
+    assert(devices.size() == 2 && devices[0].name == "Pixel 8" && devices[1].name == "Old phone");
+    assert(devices[0].token_hash == QCryptographicHash::hash(token, QCryptographicHash::Sha256).toStdString());
+
+    // A party guest has no remote rights; a paired phone needs no party code; a removed one is refused.
+    assert(party->start(QHostAddress::LocalHost, 8, port) && status(call("GET", "/")) == 200);
+    const QByteArray joined = http(port, request(port, "POST", "/api/join", QJsonDocument(QJsonObject{{"code", party->code()}, {"name", "Ann"}}).toJson()));
+    const QByteArray cookie = joined.mid(joined.indexOf("offbeat="), 40);
+    assert(status(http(port, request(port, "GET", "/api/now", {}, cookie))) == 200);
+    assert(status(http(port, request(port, "GET", "/api/remote/state", {}, cookie))) == 401);
+    assert(status(http(port, request(port, "GET", "/api/sync/catalog", {}, cookie))) == 401);
+    assert(status(call("GET", "/api/remote/state", QByteArray(32, '0'))) == 401);
+    party->stop();
+    assert(party->running() && status(call("GET", "/")) == 404 && status(call("GET", "/api/remote/state", token)) == 200);
+    assert(status(call("GET", "/api/remote/state", second)) == 200);
+    lib.remove_device(devices[1].token_hash);
+    assert(status(call("GET", "/api/remote/state", second)) == 401);
+
+    // State and since.
+    QJsonObject state = body(call("GET", "/api/remote/state", token));
+    assert(state["track"].isNull() && state["queue"].toArray().isEmpty() && state["volume"] == 0.5 && state["repeat"] == "off");
+    const qint64 rev = state["rev"].toInteger();
+    assert(body(call("GET", "/api/remote/state?since=" + QByteArray::number(rev), token)) == QJsonObject{{"changed", false}});
+    const auto cmd = [&](const char* name, const QJsonValue& value = {}) {
+        QJsonObject o{{"cmd", name}};
+        if (!value.isNull()) o["value"] = value;
+        return status(call("POST", "/api/remote/cmd", token, QJsonDocument(o).toJson(QJsonDocument::Compact)));
+    };
+    assert(cmd("volume", 7) == 200 && volume == 1);
+    state = body(call("GET", "/api/remote/state?since=" + QByteArray::number(rev), token));
+    assert(state["rev"].toInteger() > rev && state["volume"] == 1);
+
+    // Every command goes to the controller.
+    assert(cmd("play_id", qint64(one)) == 200 && rig.c.current() == one && rig.c.playing());
+    assert(cmd("queue_add", qint64(two)) == 200 && cmd("queue_add", qint64(three)) == 200 && (rig.upcoming() == Ids{two, three}));
+    state = body(call("GET", "/api/remote/state", token));
+    assert(state["track"].toObject()["id"] == qint64(one) && state["track"].toObject()["artist"] == "Band" && state["queue"].toArray().size() == 2);
+    assert(state["queue"][1].toObject()["id"] == qint64(three) && state["duration_ms"].toInteger() == 30'000 && state["playing"] == true);
+    assert(cmd("queue_move", QJsonObject{{"from", 1}, {"to", 0}}) == 200 && (rig.upcoming() == Ids{three, two}));
+    assert(cmd("queue_move", QJsonObject{{"from", 1}, {"to", 2}}) == 400 && cmd("queue_remove", 2) == 400 && cmd("queue_remove", -1) == 400);
+    assert(cmd("queue_remove", 0) == 200 && (rig.upcoming() == Ids{two}));
+    assert(cmd("pause") == 200 && !rig.c.playing() && cmd("play") == 200 && rig.c.playing() && cmd("toggle") == 200 && !rig.c.playing());
+    int seeks = 0;
+    const auto seeked = QObject::connect(&rig.c, &Controller::seeked, [&](double s) { seeks += s == 2; });
+    assert(cmd("seek", 2000) == 200 && seeks == 1);
+    QObject::disconnect(seeked);
+    assert(cmd("next") == 200 && rig.c.current() == two && cmd("prev") == 200 && rig.c.current() == one);
+    assert(cmd("play_id", qint64(three)) == 200 && rig.c.current() == three && (rig.upcoming() == Ids{two}));
+    assert(cmd("fly") == 400 && cmd("seek", "soon") == 400 && cmd("play_id") == 400 && cmd("play_id", 99999) == 404 && cmd("queue_add", -1) == 404);
+
+    // Search and covers.
+    const QByteArray found = call("GET", "/api/remote/search?q=band", token);
+    assert(status(found) == 200 && body(found)["results"].toArray().size() == 2 && !found.contains("path"));
+    assert(status(call("GET", "/api/cover?id=" + QByteArray::number(one), token)) == 404 && status(call("GET", "/api/cover?id=99999", token)) == 404);
+    const QByteArray cover = call("GET", "/api/cover?id=" + QByteArray::number(three) + "&size=64", token);
+    assert(status(cover) == 200 && cover.contains("Content-Type: image/jpeg") && QImage::fromData(payload(cover), "JPEG").size() == QSize(64, 64));
+    assert(QImage::fromData(payload(call("GET", "/api/cover?id=" + QByteArray::number(three) + "&size=99999", token))).width() == 800);
+
+    // The catalog lays songs out exactly as USB sync does.
+    std::vector<SyncList> lists{{"Liked songs", {*rig.catalog.find(one)}}, {"Road: trip", {*rig.catalog.find(two), *rig.catalog.find(one), *rig.catalog.find(three)}}};
+    const SyncPlan plan = plan_sync(lists);
+    const QJsonObject catalog = body(call("GET", "/api/sync/catalog", token));
+    const QJsonArray songs = catalog["songs"].toArray();
+    assert(songs.size() == 3 && plan.files.size() == 3);
+    for (int i = 0; i < 3; ++i) {
+        assert(songs[i]["path"].toString().toStdString() == plan.files[i].to && songs[i]["size"].toInteger() == qint64(plan.files[i].bytes));
+        assert(rig.catalog.find(songs[i]["id"].toInteger())->path == plan.files[i].from);
+    }
+    assert(songs[0]["duration"] == 30 && songs[0]["artist"] == "Band" && songs[0]["mtime"].toInteger() > 0);
+    assert(catalog["liked"].toArray() == QJsonArray{qint64(one)} && catalog["playlists"][0].toObject()["name"] == "Road: trip");
+    assert(catalog["playlists"][0].toObject()["ids"].toArray() == (QJsonArray{qint64(two), qint64(one), qint64(three)}));
+
+    // Files: whole, resumed, changed in between, past the end; only songs of the catalog.
+    const auto read = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return QByteArray::fromStdString(std::string(std::istreambuf_iterator<char>(in), {}));
+    };
+    const QByteArray bytes = read(music / "one.wav"), file = "/api/sync/file?id=" + QByteArray::number(one);
+    assert(bytes.size() > 400'000);
+    const QByteArray whole = call("GET", file, token);
+    assert(status(whole) == 200 && payload(whole) == bytes && whole.contains("Content-Length: " + QByteArray::number(bytes.size())));
+    const qsizetype at = whole.indexOf("ETag: ") + 6;
+    const QByteArray etag = whole.mid(at, whole.indexOf("\r\n", at) - at);
+    const QByteArray resumed = call("GET", file, token, {}, "Range: bytes=1000-\r\nIf-Range: " + etag + "\r\n");
+    assert(status(resumed) == 206 && payload(resumed) == bytes.mid(1000));
+    assert(resumed.contains("Content-Range: bytes 1000-" + QByteArray::number(bytes.size() - 1) + '/' + QByteArray::number(bytes.size())));
+    assert(status(call("GET", file, token, {}, "Range: bytes=1000-\r\nIf-Range: \"1-2\"\r\n")) == 200);
+    assert(status(call("GET", file, token, {}, "Range: bytes=" + QByteArray::number(bytes.size()) + "-\r\n")) == 416);
+    assert(status(call("GET", "/api/sync/file?id=" + QByteArray::number(four), token)) == 404);
+    assert(status(call("GET", "/api/sync/file?id=../one.wav", token)) == 404 && status(call("GET", file)) == 401);
+
+    // History: matched by id or by name and length, each event once, also after a restart.
+    const auto entry = [](const char* event, const QJsonValue& song, const char* artist, const char* title, int length_ms, int heard_ms,
+                          const char* end, const QJsonValue& like) {
+        return QJsonObject{{"event_id", event}, {"id", song}, {"artist", artist}, {"title", title}, {"duration_ms", length_ms},
+                           {"played_at", qint64(1766400000000)}, {"ms_played", heard_ms}, {"end", end}, {"chosen", true}, {"liked_change", like}};
+    };
+    const QJsonArray batch = {entry("a", qint64(one), "", "", 0, 5000, "skipped", QJsonValue::Null),
+                           entry("b", QJsonValue::Null, " band ", "TWO", 2500, 0, "stopped", "like"),
+                           entry("c", QJsonValue::Null, "Nobody", "Two", 2000, 9000, "finished", QJsonValue::Null),
+                           entry("d", QJsonValue::Null, "Band", "Two", 9000, 9000, "finished", QJsonValue::Null)};
+    const auto send = [&](const QJsonArray& entries, const QByteArray& with) {
+        return call("POST", "/api/history", with, QJsonDocument(QJsonObject{{"entries", entries}}).toJson(QJsonDocument::Compact));
+    };
+    int added = 0;
+    QObject::connect(party.get(), &Party::history_added, [&] { ++added; });
+    const std::size_t before = lib.plays().size();
+    QJsonArray bad = batch;
+    bad.append(entry("e", qint64(one), "", "", 0, 1, "paused", QJsonValue::Null));
+    assert(status(send(bad, token)) == 400 && lib.plays().size() == before);
+    const QByteArray taken = send(batch, token);
+    assert(status(taken) == 200 && body(taken)["accepted"] == 4 && body(taken)["duplicate"] == 0 && added == 1);
+    auto plays = lib.plays();
+    assert(plays.size() == before + 1 && plays.back().track == one && plays.back().seconds == 5 && plays.back().end == PlayEnd::skipped);
+    assert(plays.back().chosen && plays.back().started_at == 1766400000 && lib.liked() == (std::unordered_set<TrackId>{one, two}));
+
+    party = std::make_unique<Party>(rig.c, rig.catalog, lib);
+    setup();
+    assert(party->start_phones(QHostAddress::LocalHost, 8, port));
+    const QByteArray again = send(batch, token);
+    assert(status(again) == 200 && body(again)["accepted"] == 0 && body(again)["duplicate"] == 4 && lib.plays().size() == before + 1);
+    QJsonArray many;  // a big batch, only with a token, and at most 500
+    for (int i = 0; i < 501; ++i) many.append(entry("m", qint64(one), "", "", 0, 0, "stopped", QJsonValue::Null));
+    assert(status(send(many, token)) == 400 && status(send(many, {})) == 413);
+    many.removeLast();
+    assert(status(send(many, token)) == 200);
+    const QJsonArray likes = body(call("GET", "/api/likes", token))["ids"].toArray();
+    assert(likes.size() == 2 && likes.contains(qint64(one)) && likes.contains(qint64(two)));
+    party->stop_phones();
+    assert(!party->running());
+    rig.c.quit();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -713,6 +917,7 @@ int main(int argc, char** argv) {
     test_duplicates(dir);
     test_phone(dir);
     test_party(s);
+    test_phone_app(dir);
     test_without_ffmpeg(dir);
     test_failures(s);  // last: it damages a file
     fs::remove_all(dir);

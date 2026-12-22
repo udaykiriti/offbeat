@@ -21,6 +21,19 @@ struct ScanResult {
     std::vector<std::string> problems;  // "path: reason", files that could not be read
 };
 
+struct Device {  // a paired phone
+    std::string token_hash;  // SHA-256 of its token, raw bytes; the token itself is never kept
+    std::string name;
+    std::int64_t paired_at = 0;  // unix seconds
+};
+
+// A play or like change from the phone's own player.
+struct PhoneEvent {
+    std::string id;  // made once on the phone
+    Play play;       // track 0: no song here; seconds 0: a like change only
+    int liked = -1;  // -1 unchanged, 0 unlike, 1 like
+};
+
 class Library {
 public:
     explicit Library(const std::string& db_path);  // creates or migrates; ":memory:" for tests
@@ -50,6 +63,12 @@ public:
     std::vector<Play> plays() const;                   // oldest first
     void set_liked(TrackId id, bool liked);
     std::unordered_set<TrackId> liked() const;
+
+    void add_device(const Device& d);
+    std::vector<Device> devices() const;               // oldest first
+    void remove_device(const std::string& token_hash);
+    // In one go, in the given order. An id taken before is skipped, also after a restart. Returns the new ones.
+    int add_phone_events(const std::vector<PhoneEvent>& events);
 
     std::vector<Playlist> playlists() const;           // by name; hidden tracks left out
     std::int64_t create_playlist(const std::string& name);
