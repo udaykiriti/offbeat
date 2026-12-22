@@ -161,4 +161,6 @@ gets the token. Playlist names are cut to 240 bytes as USB sync cuts them. Sync 
 long one. Pairing keeps its step and code when the phone turns, and a busy lookup before Android 14 is tried again. The
 Remote stops asking while the full player covers it, and the full player no longer opens by itself at the next song.
 After music access was refused twice the Player tab says where to allow it. A call ending no longer restarts a song
-paused during it. Tests: `./gradlew testDebugUnitTest` (long names, history size, redirects, off Wi-Fi).
+paused during it. A play is no longer lost after a crash in the middle of writing the history, and pairing with
+another computer forgets the old library's song index and lyrics. Tests: `./gradlew testDebugUnitTest` (long names,
+history size, redirects, off Wi-Fi, a half-written history line).
