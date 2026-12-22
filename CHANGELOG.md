@@ -334,3 +334,9 @@ was 4 % faster), the equaliser (11 ms for 10 s of sound) and the resampler (most
 both play hundreds of times faster than real time. Tests: in `analysis` (the FFT gives the same bits as the textbook
 loop at every size, stereo the same loudness as the one-channel-at-a-time way, and a known file the same fingerprint
 as before).
+
+## Phone app: sturdier files and a crash report
+
+- Synced songs, their lyrics and the sync list are written to the storage before they replace the old ones, so a power cut right after a sync cannot leave them empty.
+- Sending plays to the computer and opening Settings, Sync or pairing no longer read the disk on the main thread, which could make the app stutter.
+- If the phone app ever closes by itself, the report is kept on the phone only and shown under Settings → About, with Copy and Clear. Nothing is sent anywhere.
