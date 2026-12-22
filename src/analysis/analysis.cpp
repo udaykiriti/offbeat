@@ -98,6 +98,7 @@ public:
     }
 
     void push(const float* x, std::size_t frames) {
+        if (channels_ == 2) return push_stereo(x, frames);
         for (std::size_t i = 0; i < frames; ++i, x += channels_) {
             float mono = 0, top = 0;
             for (std::size_t c = 0; c < channels_; ++c) {
@@ -110,6 +111,40 @@ public:
             }
             level_ = std::max(level_, top);
             raw_.push_back(mono / static_cast<float>(channels_));
+            ++frames_;
+            if (frames_ % hundredth_ == 0) close_level();
+            if (frames_ % tenth_ == 0) {
+                tenths_.push_back(static_cast<float>(power_ / static_cast<double>(tenth_)));
+                power_ = 0;
+            }
+        }
+        decimate();
+        spectra();
+    }
+
+    // The same as push, with both channels' filters side by side so that they run as one vector of two doubles.
+    void push_stereo(const float* x, std::size_t frames) {
+        for (std::size_t i = 0; i < frames; ++i, x += 2) {
+            double s[2], y[2];
+            float mono = 0, top = 0;
+            for (std::size_t c = 0; c < 2; ++c) {
+                const float v = std::isfinite(x[c]) ? std::clamp(x[c], -8.0F, 8.0F) : 0;
+                mono += v;
+                top = std::max(top, std::abs(v));
+                s[c] = v;
+            }
+            for (std::size_t c = 0; c < 2; ++c) {
+                const double t = shelf_.b0 * s[c] + kz_[0][c];
+                kz_[0][c] = shelf_.b1 * s[c] - shelf_.a1 * t + kz_[1][c];
+                kz_[1][c] = shelf_.b2 * s[c] - shelf_.a2 * t;
+                y[c] = high_.b0 * t + kz_[2][c];
+                kz_[2][c] = high_.b1 * t - high_.a1 * y[c] + kz_[3][c];
+                kz_[3][c] = high_.b2 * t - high_.a2 * y[c];
+            }
+            power_ += weight_[0] * y[0] * y[0];
+            power_ += weight_[1] * y[1] * y[1];
+            level_ = std::max(level_, top);
+            raw_.push_back(mono / 2);
             ++frames_;
             if (frames_ % hundredth_ == 0) close_level();
             if (frames_ % tenth_ == 0) {
@@ -415,6 +450,7 @@ private:
     const int rate_;
     const Biquad shelf_, high_;
     std::vector<std::array<double, 4>> state_;
+    std::array<std::array<double, 2>, 4> kz_{};  // the same for stereo, one filter state for both channels
     std::vector<double> weight_;
     const std::size_t tenth_, hundredth_, factor_;
     const double low_rate_;
