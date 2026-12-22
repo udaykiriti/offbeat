@@ -108,7 +108,7 @@ class SyncService : Service() {
     }
 
     private fun sync(chosen: Set<String>): String {
-        val prefs = getSharedPreferences("offbeat", Context.MODE_PRIVATE)
+        val prefs = applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
         val url = baseUrlFor(prefs.getString("address", "") ?: "") // home network addresses only
         val token = prefs.getString("token", null)
         if (url == null || token == null) return getString(R.string.sync_pair_first)

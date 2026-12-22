@@ -165,7 +165,7 @@ class Finder(ctx: Context, private val onChange: (List<Found>) -> Unit) {
  * or unchanged. Blocking: not on the main thread.
  */
 fun rediscover(ctx: Context, ms: Long = 6000): String? {
-    val prefs = ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
+    val prefs = ctx.applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
     val host = prefs.getString("host", "") ?: ""
     val token = prefs.getString("token", null) ?: return null
     val old = prefs.getString("address", "")
@@ -246,7 +246,7 @@ fun PairFlow(onPaired: () -> Unit, onCancel: () -> Unit) {
                     busy = true
                     status = ""
                     scope.launch {
-                        val prefs = ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
+                        val prefs = ctx.applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
                         io {
                             val r = Client(t.url).pair(code, Build.MODEL ?: res.getString(R.string.android_phone))
                             // Another computer's library has other song ids: its sync index, lists and lyrics would mislabel plays and likes.
@@ -348,7 +348,7 @@ private fun FindStep(busy: Boolean, onManual: () -> Unit, onPick: (Found) -> Uni
 @Composable
 private fun ManualStep(busy: Boolean, onConnect: (String) -> Unit) {
     val ctx = LocalContext.current
-    var address by rememberSaveable { mutableStateOf(ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE).getString("address", "") ?: "") }
+    var address by rememberSaveable { mutableStateOf(ctx.applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE).getString("address", "") ?: "") }
     Text(stringResource(R.string.address_hint), style = MaterialTheme.typography.bodyLarge)
     OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.address)) },
         placeholder = { Text(stringResource(R.string.address_example)) }, singleLine = true,

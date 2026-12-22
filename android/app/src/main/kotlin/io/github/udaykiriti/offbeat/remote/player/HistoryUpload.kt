@@ -14,14 +14,14 @@ object HistoryUpload {
 
     fun sendSoon(ctx: Context) {
         val app = ctx.applicationContext
-        val prefs = app.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
-        val url = baseUrlFor(prefs.getString("address", "") ?: "") ?: return  // private addresses only
-        val token = prefs.getString("token", null) ?: return
-        val cm = app.getSystemService(ConnectivityManager::class.java)
-        val wifi = cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        if (!wifi || !busy.compareAndSet(false, true)) return
-        Thread {
+        if (!busy.compareAndSet(false, true)) return
+        Thread {  // the settings are read here too: from MainActivity.onCreate the main thread must not wait on the disk
             try {
+                val prefs = app.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
+                val url = baseUrlFor(prefs.getString("address", "") ?: "") ?: return@Thread  // private addresses only
+                val token = prefs.getString("token", null) ?: return@Thread
+                val cm = app.getSystemService(ConnectivityManager::class.java)
+                if (cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) return@Thread
                 val asked = System.currentTimeMillis()
                 // Local changes go up first, so offbeat's answer holds every one made before `asked`.
                 if (HistorySender(url, token, HistoryFile(app)).sendAll())

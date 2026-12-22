@@ -69,7 +69,7 @@ import androidx.compose.ui.unit.dp
 fun SyncScreen(link: Link, onForget: (String) -> Unit) {
     val ctx = LocalContext.current
     val res = LocalResources.current
-    val prefs = remember { ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
+    val prefs = remember { ctx.applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
     var catalog by remember { mutableStateOf<Catalog?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
