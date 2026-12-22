@@ -1,0 +1,132 @@
+name: Release
+
+# A v* tag builds the desktop AppImage and publishes a release. Run by hand, it
+# builds the same files as a workflow artifact and publishes nothing.
+# The phone app is not built here: its signing key never leaves the laptop, so
+# its signed APK is built there and uploaded as an android-v* pre-release
+# (docs/releasing.md).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Pinned by checksum; both are AppImages that contain their own tools.
+  LINUXDEPLOY_URL: https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
+  LINUXDEPLOY_SHA256: c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+  LINUXDEPLOY_QT_URL: https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-x86_64.AppImage
+  LINUXDEPLOY_QT_SHA256: 15106be885c1c48a021198e7e1e9a48ce9d02a86dd0a1848f00bdbf3c1c92724
+
+jobs:
+  appimage:
+    # The oldest Ubuntu with Qt 6.4, so the AppImage runs on as many systems as can be.
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Version
+        id: version
+        run: |
+          project=$(sed -nE 's/^project\(offbeat VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "${GITHUB_REF_NAME#v}" != "$project" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match project(offbeat VERSION $project) in CMakeLists.txt"
+            exit 1
+          fi
+          echo "version=$project" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ qt6-base-dev qt6-base-dev-tools \
+            qt6-qpa-plugins qt6-wayland libgl-dev file
+
+      - name: Build and test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+
+      - name: AppImage
+        env:
+          LINUXDEPLOY_OUTPUT_VERSION: ${{ steps.version.outputs.version }}
+          QMAKE: /usr/lib/qt6/bin/qmake
+          EXTRA_QT_MODULES: waylandcompositor  # the Wayland shell and decoration plugins
+          APPIMAGE_EXTRACT_AND_RUN: 1  # no FUSE on the runner
+        run: |
+          curl -fsSLo linuxdeploy "$LINUXDEPLOY_URL"
+          curl -fsSLo linuxdeploy-plugin-qt-x86_64.AppImage "$LINUXDEPLOY_QT_URL"
+          printf '%s  %s\n' "$LINUXDEPLOY_SHA256" linuxdeploy "$LINUXDEPLOY_QT_SHA256" linuxdeploy-plugin-qt-x86_64.AppImage | sha256sum -c
+          chmod +x linuxdeploy linuxdeploy-plugin-qt-x86_64.AppImage
+          # xcb comes by itself; add Wayland (its file names change between Qt versions) and offscreen for the smoke test
+          EXTRA_PLATFORM_PLUGINS=$(cd "$("$QMAKE" -query QT_INSTALL_PLUGINS)/platforms" && ls libqwayland*.so libqoffscreen.so | paste -sd';')
+          export EXTRA_PLATFORM_PLUGINS
+          DESTDIR="$PWD/AppDir" cmake --install build
+          ./linuxdeploy --appdir AppDir --plugin qt \
+            --desktop-file AppDir/usr/share/applications/offbeat.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/offbeat.svg \
+            --output appimage
+          for f in platforms/libqxcb.so 'platforms/libqwayland*.so' imageformats/libqjpeg.so; do
+            ls AppDir/usr/plugins/$f > /dev/null || { echo "::error::$f is not in the AppImage"; exit 1; }
+          done
+          mkdir dist
+          mv offbeat-*.AppImage "dist/offbeat-${{ steps.version.outputs.version }}-x86_64.AppImage"
+
+      - name: Smoke test
+        working-directory: dist
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          app=$(echo ./offbeat-*.AppImage)
+          "$app" --version
+          # Starts with an empty library; still running after 10 s counts as started.
+          t=$RUNNER_TEMP
+          export HOME=$t/home XDG_DATA_HOME=$t/data XDG_CONFIG_HOME=$t/config XDG_CACHE_HOME=$t/cache XDG_RUNTIME_DIR=$t/run
+          mkdir -p "$HOME" "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+          status=0; timeout 10 "$app" || status=$?
+          test "$status" -eq 124 || { echo "::error::offbeat exited with $status"; exit 1; }
+          test -f "$XDG_DATA_HOME/offbeat/offbeat.db"  # it got as far as opening its library
+
+      - name: Checksum
+        working-directory: dist
+        run: for f in *.AppImage; do sha256sum "$f" > "$f.sha256"; done && cat ./*.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: offbeat-${{ steps.version.outputs.version }}-appimage
+          path: dist/
+          retention-days: 7
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: appimage
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the earlier tags, for the notes
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: offbeat-${{ needs.appimage.outputs.version }}-appimage
+          path: dist
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || :)
+          packaging/release-notes.sh "$prev" > notes.md
+          cat notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "offbeat ${{ needs.appimage.outputs.version }}" --notes-file notes.md

@@ -4,6 +4,7 @@
 
 # offbeat
 
+<a href="https://github.com/udaykiriti/offbeat/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/udaykiriti/offbeat/actions/workflows/ci.yml/badge.svg"></a>
 <a href="https://github.com/udaykiriti/offbeat/blob/main/LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e27d3c"></a>
 <a href="https://isocpp.org"><img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white"></a>
 <a href="https://www.qt.io"><img alt="Qt 6.4 or newer" src="https://img.shields.io/badge/Qt-6.4%2B-41CD52?logo=qt&logoColor=white"></a>
@@ -64,9 +65,27 @@ Switching the equaliser by itself needs `pactl` (package `pulseaudio-utils`), wh
 **Lyrics** come from a `Song.lrc` or `Song.txt` next to `Song.mp3`, or from the song's tags. Lines light up
 in time only when the lyrics have times, as `.lrc` files do. offbeat does not download lyrics.
 
+## Download
+
+**Computer:** the AppImage from [Releases](https://github.com/udaykiriti/offbeat/releases/latest) runs on most
+Linux systems without installing anything:
+
+```sh
+chmod +x offbeat-*-x86_64.AppImage
+./offbeat-*-x86_64.AppImage
+```
+
+`sha256sum -c offbeat-*.AppImage.sha256` checks the download.
+
+**Phone:** the APK is in the `android-v*` [pre-releases](https://github.com/udaykiriti/offbeat/releases), with
+its `.sha256`. Open it on the phone and allow installs from that app once. See [android/README.md](android/README.md).
+
+To pair, the phone has to reach offbeat on TCP port 8642 and see it over mDNS. If your firewall blocks that,
+Settings → Phone app shows the commands to let it through on your home Wi-Fi only.
+
 ## Install
 
-Needs CMake 3.20+, Ninja, a C++20 compiler and Qt 6.4+ (openSUSE: `qt6-base-devel`; Debian and Ubuntu:
+To build it yourself: needs CMake 3.20+, Ninja, a C++20 compiler and Qt 6.4+ (openSUSE: `qt6-base-devel`; Debian and Ubuntu:
 `qt6-base-dev`). While configuring, CMake downloads SQLite and TagLib and checks them by SHA256.
 
 ```sh

@@ -164,3 +164,10 @@ After music access was refused twice the Player tab says where to allow it. A ca
 paused during it. A play is no longer lost after a crash in the middle of writing the history, and pairing with
 another computer forgets the old library's song index and lyrics. Tests: `./gradlew testDebugUnitTest` (long names,
 history size, redirects, off Wi-Fi, a half-written history line).
+
+## Builds and releases
+Every push and pull request builds and tests offbeat on Ubuntu 24.04 with Qt 6.4, and lints, tests and builds
+the phone app, whose debug APK stays a week as a workflow artifact. A `v*` tag makes an AppImage with the xcb,
+Wayland and image plugins, checks that it starts, and publishes it with its SHA-256 and the CHANGELOG sections
+since the last release. Every action and linuxdeploy are pinned. The signed phone APK is still built on the
+laptop, since its key never leaves it; `docs/releasing.md` has both steps. README has a Download section.
