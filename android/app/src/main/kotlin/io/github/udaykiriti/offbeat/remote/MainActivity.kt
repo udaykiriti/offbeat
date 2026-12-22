@@ -19,13 +19,14 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.Executors
 
-/** Connect screen, then three tabs: Remote (11), Sync (12, later) and Player (13, later). */
+/** Connect screen, then three tabs: Remote (11), Sync (12) and Player (13, later). */
 class MainActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
     val main = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
     private lateinit var frame: FrameLayout
     private var remote: RemoteScreen? = null
+    private var sync: SyncScreen? = null
     private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,6 +50,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        sync?.hide()
         io.shutdownNow()
     }
 
@@ -76,6 +78,8 @@ class MainActivity : Activity() {
     private fun showConnect(message: String = "") {
         remote?.stop()
         remote = null
+        sync?.hide()
+        sync = null
         var base: String? = null
         val box = column()
         box.addView(TextView(this).apply { text = "Connect to offbeat"; textSize = 22f })
@@ -152,19 +156,26 @@ class MainActivity : Activity() {
         if (url == null || token == null) return showConnect()
         val screen = RemoteScreen(this, Client(url, token), prefs.getString("host", "") ?: "")
         remote = screen
+        val syncScreen = SyncScreen(this, Client(url, token))
+        sync = syncScreen
 
         val content = FrameLayout(this)
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun select(name: String) {
             screen.stop()
             screen.shown = name == "Remote"
+            syncScreen.hide()
             content.removeAllViews()
             when (name) {
                 "Remote" -> {
                     content.addView(screen.view)
                     if (resumed) screen.start()
                 }
-                // Seams for features 12 and 13.
+                "Sync" -> {
+                    content.addView(syncScreen.view)
+                    syncScreen.show()
+                }
+                // Seam for feature 13.
                 else -> content.addView(TextView(this).apply {
                     text = "$name: coming in a later version."
                     gravity = Gravity.CENTER

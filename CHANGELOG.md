@@ -70,3 +70,15 @@ search to play or add songs. It asks once a second while open and not at all in 
 only talks to home network addresses. Sync and Player tabs are placeholders for what comes next. offbeat
 itself does not answer these calls yet; that comes with its LAN server. Tests: `./gradlew
 testDebugUnitTest` (client against a fake server, addresses, state parsing, errors).
+
+## 12. Phone app: Wi-Fi sync
+The Sync tab lists Liked songs and offbeat's playlists to tick, and "Sync now" copies them into the phone's
+Music/ folder as Artist/Album/song with an .m3u8 for each list, the same names and bytes as USB sync, so
+either way of copying skips what the other did. It runs as a foreground service with progress and Cancel,
+only on Wi-Fi and only to home network addresses. Songs already there with the same size are skipped; a
+broken download resumes with Range, and a file is published only when every byte arrived, else removed. A
+different file with the same name is left alone and nothing is ever deleted. sync-index.json remembers
+which offbeat song is where, for the phone player. `docs/protocol-sync.md` has the calls; offbeat itself
+does not answer them yet, that follows with its LAN server. Tests: in `./gradlew testDebugUnitTest`
+(catalog, plan, playlists against USB sync's, resume against a fake server, partials removed on a dropped
+connection and on cancel, the index).

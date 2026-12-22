@@ -94,18 +94,47 @@ class Client(private val baseUrl: String, var token: String? = null) {
         if (e.status == 404) null else throw e
     }
 
-    private fun request(method: String, path: String, body: JSONObject? = null) =
-        JSONObject(String(fetch(method, path, body?.toString(), 1 shl 20), Charsets.UTF_8))
+    /** Feature 12, see docs/protocol.md "Sync". A big library's catalog is several MB. */
+    fun syncCatalog(): Catalog = parseCatalog(request("GET", "/api/sync/catalog", limit = 64 shl 20))
+
+    /**
+     * Streams song [id] from byte [from] on. [read] gets true when offbeat resumed at [from] (206) and
+     * false when it sends the whole file (200), for instance because the song changed since [etag].
+     */
+    fun <T> songBytes(id: Long, from: Long, etag: String, read: (resumed: Boolean, InputStream) -> T): T {
+        val c = open("GET", "/api/sync/file?id=$id")
+        try {
+            c.readTimeout = 30000
+            c.setRequestProperty("Accept-Encoding", "identity") // byte counts must match the file
+            if (from > 0) {
+                c.setRequestProperty("Range", "bytes=$from-")
+                c.setRequestProperty("If-Range", "\"$etag\"")
+            }
+            val status = c.responseCode
+            if (status != 200 && status != 206) throw ApiException(status, "HTTP $status")
+            return c.inputStream.use { read(status == 206 && from > 0, it) }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun request(method: String, path: String, body: JSONObject? = null, limit: Int = 1 shl 20) =
+        JSONObject(String(fetch(method, path, body?.toString(), limit), Charsets.UTF_8))
+
+    private fun open(method: String, path: String): HttpURLConnection {
+        val c = URL(baseUrl + path).openConnection() as HttpURLConnection
+        c.requestMethod = method
+        c.connectTimeout = 3000
+        c.readTimeout = 10000
+        c.instanceFollowRedirects = false // a redirect must not carry the token elsewhere
+        c.useCaches = false
+        token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
+        return c
+    }
 
     private fun fetch(method: String, path: String, body: String?, limit: Int): ByteArray {
-        val c = URL(baseUrl + path).openConnection() as HttpURLConnection
+        val c = open(method, path)
         try {
-            c.requestMethod = method
-            c.connectTimeout = 3000
-            c.readTimeout = 10000
-            c.instanceFollowRedirects = false // a redirect must not carry the token elsewhere
-            c.useCaches = false
-            token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
             if (body != null) {
                 val bytes = body.toByteArray(Charsets.UTF_8)
                 c.doOutput = true

@@ -1,8 +1,9 @@
 # offbeat for Android
 
-A phone app for offbeat. For now it is a remote control: see what offbeat plays on the computer, play,
-pause, skip, seek, change the volume, look at the queue and remove songs from it, and search the library
-to play or add songs. Wi-Fi sync (Sync tab) and a player of its own (Player tab) come later.
+A phone app for offbeat. A remote control: see what offbeat plays on the computer, play, pause, skip,
+seek, change the volume, look at the queue and remove songs from it, and search the library to play or add
+songs. Wi-Fi sync (Sync tab): tick Liked songs and playlists and copy them into the phone's Music/ folder,
+laid out as offbeat's USB "Send to phone…" does. A player of its own (Player tab) comes later.
 
 It talks only to offbeat on your own Wi-Fi, over the protocol in [../docs/protocol.md](../docs/protocol.md).
 No account, no internet, no Google services, no analytics. It refuses any address that is not a home
@@ -30,5 +31,9 @@ phone and open it there; Android asks once to allow installs from that app.
 On the computer, open offbeat's Settings and choose "Pair phone". Type the address and the 6-digit code
 it shows. "Forget this computer" on the Remote tab removes the pairing from the phone; remove the phone
 in offbeat's Settings too.
+
+Sync runs in the background with a notification and Cancel, only on Wi-Fi. Songs already on the phone
+with the same size are skipped, a broken download goes on where it stopped, and nothing on the phone is
+ever deleted. On Android 8 and 9 it asks for storage access, on 13 and later for notifications.
 
 The offbeat side of this protocol is not in offbeat yet, so the app has nothing to talk to until it is.
