@@ -78,3 +78,7 @@ endforeach()
 # The README screenshots: tools/screenshots.sh. Not installed.
 add_executable(screenshots EXCLUDE_FROM_ALL tools/screenshots.cpp)
 target_link_libraries(screenshots PRIVATE offbeat_app)
+
+# Times the numeric hot paths on made-up audio. Not installed.
+add_executable(bench EXCLUDE_FROM_ALL tools/bench.cpp)
+target_link_libraries(bench PRIVATE offbeat_analysis offbeat_player)
