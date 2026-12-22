@@ -145,3 +145,11 @@ Albums (a grid of covers), Artists, Playlists and Liked, a mini player above the
 the heart and lyrics that follow the song. The only new libraries are Compose, Material 3, Activity and
 Lifecycle, pinned by SHA-256 in `gradle/verification-metadata.xml`. Tests: `./gradlew testDebugUnitTest`
 (TXT records, private addresses only, one entry per name, and everything before).
+
+## Fixes
+Phone app search finds songs for more than one word: a + in the address now counts as a space, as Android
+sends it. A big answer, such as the sync catalog of a big library, gets 10 s without progress instead of 10 s
+in all. A library file that cannot be read gives the phone an error instead of closing offbeat. Emoji stay
+in guest and phone names. A queue place that is not a whole number is refused instead of removing the next
+song. A guest's song that starts the queue now reads "Added by" too. "Send to phone…" and Wi-Fi sync cut
+folder and file names longer than 240 bytes, keeping the extension, instead of stopping the copy.
