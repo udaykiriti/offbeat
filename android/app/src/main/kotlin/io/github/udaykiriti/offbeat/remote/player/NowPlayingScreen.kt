@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -90,11 +91,14 @@ fun MiniPlayer(snap: Snap, image: ImageBitmap?, tint: Color?, shared: SharedTran
                         Icon(Ic.Next, stringResource(R.string.next))
                     }
                 }
-                val f = if (snap.durMs > 0) (snap.posMs.toFloat() / snap.durMs).coerceIn(0f, 1f) else 0f
+                // The place is read only when drawing, so the line moves without composing anything again.
+                val pos = rememberPosition()
+                val done = MaterialTheme.colorScheme.primary
                 Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))) {
-                    Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
-                }
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)).drawBehind {
+                        val f = if (snap.durMs > 0) (pos.value.toFloat() / snap.durMs).coerceIn(0f, 1f) else 0f
+                        drawRect(done, size = size.copy(width = size.width * f))
+                    })
                 Spacer(Modifier.height(6.dp))
             }
         }
@@ -113,6 +117,7 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
     val likes = remember { Likes(ctx) }
     val haptic = LocalHapticFeedback.current
     val s = snap.song
+    val pos by rememberPosition()
     var liked by remember(s) { mutableStateOf(s != null && likes.has(s)) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
@@ -153,7 +158,7 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
                     Spacer(Modifier.width(48.dp))
                 },
                 title = s?.title ?: stringResource(R.string.nothing_playing), subtitle = s?.let(::subtitle) ?: "",
-                posMs = snap.posMs, durMs = snap.durMs, playing = snap.playing,
+                posMs = pos, durMs = snap.durMs, playing = snap.playing,
                 shuffle = snap.shuffle, repeat = snap.repeat.name.lowercase(),
                 volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max.coerceAtLeast(1),
                 onSeek = { ms -> svc { it.seek(ms) } }, onToggle = { svc { it.toggle() } },
@@ -178,7 +183,7 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
             )
         }
     }
-    if (lyricsOpen) LyricsSheet(lyrics, s, image, tint, snap.posMs, { lyricsOpen = false }) { ms -> svc { it.seek(ms) } }
+    if (lyricsOpen) LyricsSheet(lyrics, s, image, tint, pos, { lyricsOpen = false }) { ms -> svc { it.seek(ms) } }
     if (queueOpen) PhoneQueueSheet(snap) { queueOpen = false }
 }
 

@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,13 +77,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Collections
 
 /** Runs blocking [work] (network, files) off the main thread. */
-suspend fun <T> io(work: () -> T): Result<T> = try {
-    Result.success(withContext(Dispatchers.IO) { work() })
+suspend fun <T> io(on: CoroutineDispatcher = Dispatchers.IO, work: () -> T): Result<T> = try {
+    Result.success(withContext(on) { work() })
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
@@ -97,10 +99,14 @@ val MaxContent = 640.dp
 
 /** Covers and thumbnails, from offbeat or from the phone, kept while the app runs. */
 object Covers {
-    private val cache = object : LruCache<String, Bitmap>(24 shl 20) {
+    // An eighth of what the app may use, as Android's own guide sizes a bitmap cache: 32 MB on a 256 MB heap.
+    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val none = Collections.synchronizedSet(HashSet<String>())
+
+    /** Only what is in memory already; never loads. */
+    fun peek(key: String): Bitmap? = cache.get(key)
 
     /** [load] gives null for "no cover", remembered; when it throws (offline) the next call tries again. */
     fun get(key: String, load: () -> Bitmap?): Bitmap? {
@@ -112,10 +118,16 @@ object Covers {
     }
 }
 
+// A few covers at a time: a fast fling no longer queues dozens, and those scrolled away before their turn never load.
+private val coverIo = Dispatchers.IO.limitedParallelism(4)
+
 @Composable
 fun rememberCover(key: String?, load: () -> Bitmap?): ImageBitmap? {
-    val image by produceState<ImageBitmap?>(null, key) {
-        value = key?.let { k -> io { Covers.get(k, load)?.asImageBitmap() }.getOrNull() }
+    // A cover already in memory shows on the first frame, without the placeholder and the fade.
+    val image by produceState(remember(key) { key?.let(Covers::peek)?.asImageBitmap() }, key) {
+        if (key == null) { value = null; return@produceState }
+        Covers.peek(key)?.let { b -> if (value?.asAndroidBitmap() !== b) value = b.asImageBitmap(); return@produceState }
+        value = io(coverIo) { Covers.get(key, load)?.asImageBitmap() }.getOrNull()
     }
     return image
 }

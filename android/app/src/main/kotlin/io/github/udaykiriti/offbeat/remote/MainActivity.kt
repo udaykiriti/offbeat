@@ -64,7 +64,7 @@ import io.github.udaykiriti.offbeat.remote.player.HistoryUpload
 import io.github.udaykiriti.offbeat.remote.player.Library
 import io.github.udaykiriti.offbeat.remote.player.MiniPlayer
 import io.github.udaykiriti.offbeat.remote.player.PhoneNowPlaying
-import io.github.udaykiriti.offbeat.remote.player.MusicState
+import io.github.udaykiriti.offbeat.remote.player.rememberMusicState
 import io.github.udaykiriti.offbeat.remote.player.MusicTab
 import io.github.udaykiriti.offbeat.remote.player.Shelf
 import io.github.udaykiriti.offbeat.remote.player.rememberSongCover
@@ -91,6 +91,8 @@ class OffbeatApp : Application() {
         onHomeNetwork = { SyncService.onWifi(app) }
         // Covers come through it: one already here is asked for with If-None-Match, and offbeat answers 304 without it.
         Thread { runCatching { HttpResponseCache.install(java.io.File(cacheDir, "http"), 16L shl 20) } }.start()
+        // Settings and hearts are read on the first frame: load them now on another thread, so the main one never waits on the disk.
+        Thread { for (name in listOf("offbeat", "likes", "like-times")) app.getSharedPreferences(name, MODE_PRIVATE).all }.start()
     }
 }
 
@@ -137,7 +139,7 @@ private fun rememberOnWifi(): Boolean {
 @Composable
 private fun Root() {
     val ctx = LocalContext.current
-    val prefs = remember { ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
+    val prefs = remember { ctx.applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
     val store = remember { PrefsStore(prefs) }
     var settings by remember { mutableStateOf(Settings.read(store)) }
     var onboarding by rememberSaveable { mutableStateOf(Settings.showOnboarding(store)) }
@@ -175,7 +177,7 @@ private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSett
     var homeStack by rememberSaveable { mutableStateOf(listOf<String>()) }
     var libStack by rememberSaveable { mutableStateOf(listOf<String>()) }
     var shelf by rememberSaveable { mutableStateOf(Shelf.SONGS) }
-    val music = remember { MusicState() }
+    val music = rememberMusicState()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val onWifi = rememberOnWifi()

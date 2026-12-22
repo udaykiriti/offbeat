@@ -72,20 +72,35 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.udaykiriti.offbeat.remote.*
 import io.github.udaykiriti.offbeat.remote.R
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
-/** What the phone's player is doing, read from PlayerService a few times a second while the app is open. */
+/**
+ * What the phone's player is doing, read from PlayerService a few times a second while the app is open. Without the
+ * place in the song, so it only changes when the song or a button does; [rememberPosition] has the place.
+ */
 data class Snap(
-    val song: Song? = null, val playing: Boolean = false, val posMs: Long = 0, val durMs: Long = 0,
+    val song: Song? = null, val playing: Boolean = false, val durMs: Long = 0,
     val shuffle: Boolean = false, val repeat: PlayQueue.Repeat = PlayQueue.Repeat.OFF,
 ) {
     companion object {
         fun now(): Snap {
             val p = PlayerService.instance ?: return Snap()
-            return Snap(p.queue.current, p.playing, p.positionMs, p.durationMs, p.queue.shuffle, p.queue.repeat)
+            return Snap(p.queue.current, p.playing, p.durationMs, p.queue.shuffle, p.queue.repeat)
+        }
+    }
+}
+
+/** The place in the phone's song, read 4 times a second while the screen is on; read it only where it is drawn. */
+@Composable
+fun rememberPosition(): androidx.compose.runtime.State<Long> {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    return produceState(PlayerService.instance?.positionMs ?: 0L) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) { value = PlayerService.instance?.positionMs ?: 0L; kotlinx.coroutines.delay(250) }
         }
     }
 }
@@ -141,25 +156,30 @@ data class Artist(val name: String, val songs: List<Song>, val albums: List<Albu
 // Shuffle buttons hand the player a list already in balanced shuffle order (PlayQueue.balanced).
 private fun balanced(songs: List<Song>) = PlayQueue.balanced(songs, kotlin.random.Random.Default, Song::artist, Song::album).map(songs::get)
 
-/** The phone's music, grouped the ways the Library shows it, and what was played here. */
-class Music(val songs: List<Song>, val playlists: List<Playlist>, val stats: Map<Long, PlayStats.Entry>) {
-    val byId = songs.associateBy { it.id }
-    val byTitle by lazy { songs.sortedBy { it.title.lowercase() } }
-    val albums by lazy { songs.groupBy { it.album to it.artist }.map { (k, v) -> Album(k.first, k.second, v) }.sortedBy { it.name.lowercase() } }
-    val artists by lazy {
-        songs.groupBy { it.artist }.map { (k, v) -> Artist(k, v, albums.filter { it.artist == k }) }.sortedBy { it.name.lowercase() }
+/**
+ * The phone's music, grouped the ways the Library shows it, and what was played here. All of it is worked out when
+ * made, which [LoadMusic] does off the main thread: with 10,000 songs the sorting and grouping took a frame or more.
+ */
+class Music(val songs: List<Song>, val playlists: List<Playlist>, val stats: Map<Long, PlayStats.Entry>, same: Music? = null) {
+    val byId: Map<Long, Song> = same?.byId ?: songs.associateBy { it.id }
+    val byTitle: List<Song> = same?.byTitle ?: songs.sortedWith(byLetter { it.title })
+    val albums: List<Album> = same?.albums ?: songs.groupBy { it.album to it.artist }.map { (k, v) -> Album(k.first, k.second, v) }.sortedWith(byLetter { it.name })
+    val artists: List<Artist> = same?.artists ?: albums.groupBy { it.artist }.let { albumsOf ->
+        songs.groupBy { it.artist }.map { (k, v) -> Artist(k, v, albumsOf[k].orEmpty()) }.sortedWith(byLetter { it.name })
     }
-    val recent by lazy { PlayStats.recent(stats, 20).mapNotNull(byId::get) }
+    val recent = PlayStats.recent(stats, 20).mapNotNull(byId::get)
     /** Only once something was played more than once; before that it would repeat Recently played. */
-    val most by lazy { if (stats.values.none { it.count > 1 }) emptyList() else PlayStats.most(stats, 20).mapNotNull(byId::get) }
+    val most = if (stats.values.none { it.count > 1 }) emptyList() else PlayStats.most(stats, 20).mapNotNull(byId::get)
     /** Albums played lately first, then the rest. */
-    val albumsByPlay by lazy {
-        val order = recent.map { it.album to it.artist }.distinct()
+    val albumsByPlay = recent.map { it.album to it.artist }.distinct().let { order ->
         albums.sortedBy { a -> order.indexOf(a.name to a.artist).let { if (it < 0) Int.MAX_VALUE else it } }
     }
     fun album(name: String, artist: String) = albums.firstOrNull { it.name == name && it.artist == artist }
     fun artist(name: String) = artists.firstOrNull { it.name == name }
     fun playlist(name: String) = playlists.firstOrNull { it.name == name }
+
+    /** The same songs with new play counts; only the shelves of what was played are worked out again. */
+    fun withStats(stats: Map<Long, PlayStats.Entry>) = Music(songs, playlists, stats, this)
 }
 
 /** The music tabs' shared state: the music once read, and whether reading failed. Lives with the app, not a tab. */
@@ -167,18 +187,47 @@ class MusicState {
     var music by mutableStateOf<Music?>(null)
     var failed by mutableStateOf(false)
     var reload by mutableIntStateOf(0)
+    var loadedAt = -1  // the [reload] the music was read for
 }
 
-/** Reads the music while [active], again on each [MusicState.reload]; the old music stays while the new is read. */
+/**
+ * The music tabs' state for the app's life. MediaStore says when songs come or go (Wi-Fi sync, a USB copy), and the
+ * music is read again a second after the last change; switching tabs no longer reads 10,000 songs each time.
+ */
+@Composable
+fun rememberMusicState(): MusicState {
+    val ctx = LocalContext.current
+    val state = remember { MusicState() }
+    DisposableEffect(ctx) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val again = Runnable { state.reload++ }
+        val observer = object : android.database.ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) { main.removeCallbacks(again); main.postDelayed(again, 1000) }
+        }
+        // shortcut: permission is checked by MediaStore when reading; observing needs none.
+        ctx.contentResolver.registerContentObserver(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer)
+        onDispose { ctx.contentResolver.unregisterContentObserver(observer); main.removeCallbacks(again) }
+    }
+    return state
+}
+
+/** Reads the music while [active] (only the play counts when read already for this [MusicState.reload]); the old music stays while the new is read. */
 @Composable
 fun LoadMusic(state: MusicState, active: Boolean) {
     val ctx = LocalContext.current
     LaunchedEffect(state.reload, active) {
         if (!active) return@LaunchedEffect
+        val m = state.music
+        val r = state.reload
+        if (m != null && state.loadedAt == r) {
+            // The same songs; only Recently played and Most played may have changed since.
+            io { PlayStats(PlayerService.statsFile(ctx)).read() }.onSuccess { if (it != m.stats) state.music = m.withStats(it) }
+            return@LaunchedEffect
+        }
         io {
             val s = Library.songs(ctx)
             Music(s, Library.playlists(ctx, s), PlayStats(PlayerService.statsFile(ctx)).read())
-        }.onSuccess { state.music = it; state.failed = false }.onFailure { state.failed = true }
+        }.onSuccess { state.music = it; state.failed = false; state.loadedAt = r }.onFailure { state.failed = true }
     }
 }
 

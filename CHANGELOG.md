@@ -274,3 +274,19 @@ the worst wait is 48 ms. Other numbers were already fine: first scan 5 to 7 s, a
 0.1 to 0.2 s, the window ready with the songs in 0.3 to 0.6 s, a search 3 to 11 ms a keystroke, 2.5 ms a
 frame when scrolling the songs, 1.5 s to compare 20,000 fingerprints. Tests: in `app` (albums, artists,
 various artists, accents and case in names) and in `library` (a folder of 150 songs, cancelled half-way).
+
+## Phone app: bugs and speed
+Version 0.3.1. Measured on the emulator with 10,000 made-up songs. Tapping a song no longer freezes the screen: the
+song opens off the main thread (it held it 250 ms), and a file that breaks while playing, or is deleted while queued,
+is passed over instead of stopping the music. Stop and then a quick tap on a song plays it instead of nothing; the
+lock screen says "loading" while a song opens. The library is sorted and grouped off the main thread (500 to 900 ms
+on it before) and artists are grouped in one pass; switching between Home and Library no longer reads every song
+again, only when MediaStore says songs came or went. The A to Z bar showed "L # A … Z #": titles with leading spaces,
+digits or other scripts now sort so that each letter shows once, # last. The playing position no longer redraws the
+whole app four times a second, only the progress line and the full player. Covers already in memory show at once
+without the fade, at most four load at a time, and the cover cache is an eighth of the app's memory instead of 24 MB.
+Settings and hearts are loaded at start on another thread. The queue, play counts and history are flushed to storage
+before they replace the old file. Cold start 2.0–4.4 s → 1.8–2.1 s; scroll of the songs, median frame 65 → 48 ms,
+janky frames 59 % → 46 % (software-drawn emulator); memory 122 → 106 MB; strict-mode lines 367 → 243.
+Tests: `./gradlew testDebugUnitTest` (letters each once, # last; a file written whole or left as it was; the saved
+queue).

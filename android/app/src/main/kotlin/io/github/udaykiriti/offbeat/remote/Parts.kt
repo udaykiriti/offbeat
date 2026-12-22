@@ -192,6 +192,10 @@ fun FastScroller(letters: List<Pair<Char, Int>>, onJump: (Int) -> Unit, modifier
 /** The first letter a list sorts under: A to Z, or # for the rest. */
 fun indexLetter(s: String): Char = s.trimStart().firstOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' } ?: '#'
 
+/** A to Z by [name] as [indexLetter] files it, then # (digits, signs, other scripts), so the bar shows each letter once. */
+fun <T> byLetter(name: (T) -> String): Comparator<T> =
+    compareBy<T> { indexLetter(name(it)) == '#' }.thenBy(String.CASE_INSENSITIVE_ORDER) { name(it).trimStart() }
+
 /** [names] in order -> each letter's first index. */
 fun letterIndex(names: List<String>): List<Pair<Char, Int>> {
     val out = ArrayList<Pair<Char, Int>>()
