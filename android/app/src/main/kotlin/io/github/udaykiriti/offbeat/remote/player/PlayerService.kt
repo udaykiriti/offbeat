@@ -129,6 +129,7 @@ class PlayerService : Service() {
     fun toggle() = if (playing) pause() else resume()
 
     fun pause() {
+        resumeOnGain = false  // paused by the user or for good: a call ending must not start it again
         val p = cur ?: return
         if (p.isPlaying) { counter?.poll(p.currentPosition.toLong()); p.pause() }
         changed()
@@ -214,9 +215,10 @@ class PlayerService : Service() {
 
     private fun prepareNext() {
         val p = cur ?: return
-        next?.release()
+        val old = next
         next = queue.peekNextItem()?.let(::create)
         p.setNextMediaPlayer(next)
+        old?.release()  // only once it is no longer cur's next: the song may end while the new one is made
     }
 
     private fun completed(p: MediaPlayer) {
@@ -253,7 +255,7 @@ class PlayerService : Service() {
     private fun focusChanged(change: Int) {
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> { resumeOnGain = false; pause() }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> { resumeOnGain = playing; pause() }  // a call
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> { val was = playing; pause(); resumeOnGain = was }  // a call
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> cur?.setVolume(0.2f, 0.2f)
             AudioManager.AUDIOFOCUS_GAIN -> {
                 cur?.setVolume(1f, 1f)
