@@ -46,11 +46,11 @@ phone and open it there; Android asks once to allow installs from that app.
 ## Use
 
 On the computer, open offbeat's Settings and choose "Pair phone". Type the address and the 6-digit code
-it shows. "Forget this computer" on the Remote tab removes the pairing from the phone; remove the phone
-in offbeat's Settings too.
+it shows. "Forget this computer" on the Remote tab removes the pairing from the phone and from offbeat; when
+offbeat cannot be reached it says so, and the phone is then removed in offbeat's Settings.
 
 Sync runs in the background with a notification and Cancel, only on Wi-Fi. Songs already on the phone
 with the same size are skipped, a broken download goes on where it stopped, and nothing on the phone is
 ever deleted. On Android 8 and 9 it asks for storage access, on 13 and later for notifications.
 
-The offbeat side of this protocol is not in offbeat yet, so the app has nothing to talk to until it is.
+In offbeat, turn on Settings → Phone app and press "Pair phone" to get the code.

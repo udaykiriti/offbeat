@@ -35,6 +35,10 @@ class RemoteScreen(private val act: MainActivity, private val client: Client, ho
     private val seek = SeekBar(act).apply { contentDescription = "Position" }
     private val volume = SeekBar(act).apply { max = 100; contentDescription = "Volume" }
     private val toggle = button("Play") { send("toggle") }
+    private val shuffle = button("Shuffle off") { state?.let { send("shuffle", !it.shuffle) } }
+    private val repeat = button("Repeat off") {
+        state?.let { send("repeat", when (it.repeat) { "off" -> "all"; "all" -> "one"; else -> "off" }) }
+    }
     private val queueBox = column()
     private val results = column()
     private val status = TextView(act)
@@ -49,6 +53,9 @@ class RemoteScreen(private val act: MainActivity, private val client: Client, ho
         box.addView(LinearLayout(act).apply {
             for (b in listOf(button("Previous") { send("prev") }, toggle, button("Next") { send("next") }))
                 addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        })
+        box.addView(LinearLayout(act).apply {
+            for (b in listOf(shuffle, repeat)) addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         })
         box.addView(seek)
         box.addView(time)
@@ -69,7 +76,13 @@ class RemoteScreen(private val act: MainActivity, private val client: Client, ho
         box.addView(row(query, button("Search") { find() }))
         box.addView(results)
         box.addView(button("Forget this computer") {
-            act.forget("Forgotten. To remove this phone from offbeat too, use its Settings.")
+            stop()
+            act.async({ client.unpair() }) { r ->
+                // 401: offbeat had already forgotten this phone
+                act.forget(if (r.isSuccess || (r.exceptionOrNull() as? ApiException)?.needsPairing == true)
+                    "Forgotten, here and in offbeat."
+                else "Forgotten on this phone. offbeat could not be reached, so remove the phone in its Settings too.")
+            }
         })
         view = ScrollView(act).apply { addView(box) }
 
@@ -134,6 +147,8 @@ class RemoteScreen(private val act: MainActivity, private val client: Client, ho
         title.text = s.track?.title ?: "Nothing playing"
         artist.text = s.track?.let { listOf(it.artist, it.album).filter(String::isNotEmpty).joinToString(" · ") } ?: ""
         toggle.text = if (s.playing) "Pause" else "Play"
+        shuffle.text = if (s.shuffle) "Shuffle on" else "Shuffle off"
+        repeat.text = "Repeat ${s.repeat}"
         seek.max = s.durationMs.toInt()
         if (!draggingVolume) volume.progress = (s.volume * 100).toInt()
         tick()

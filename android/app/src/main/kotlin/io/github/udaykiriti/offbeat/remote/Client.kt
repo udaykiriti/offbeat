@@ -83,6 +83,11 @@ class Client(private val baseUrl: String, var token: String? = null) {
         request("POST", "/api/remote/cmd", body)
     }
 
+    /** Removes this phone from offbeat's paired devices; its token stops working. */
+    fun unpair() {
+        request("POST", "/api/unpair", JSONObject())
+    }
+
     fun search(q: String): List<Track> =
         request("GET", "/api/remote/search?q=" + URLEncoder.encode(q, "UTF-8"))
             .optJSONArray("results").tracks()

@@ -21,6 +21,9 @@ phone sends it on every other call as `Authorization: Bearer <token>`. A wrong c
 5 wrong codes in 60 s pairing answers 429 until the minute is over, as party join does. A party guest's
 cookie never gives remote rights.
 
+`POST /api/unpair` (Bearer) → `{"ok":true}`. offbeat forgets this phone, as "Remove" in Settings does; the
+token stops working at once.
+
 ## Remote control
 
 `GET /api/remote/state` →
@@ -48,6 +51,8 @@ time that has passed.
 | `play_id`, `queue_add` | song id |
 | `queue_remove` | queue index |
 | `queue_move` | `{"from":i,"to":j}` |
+| `shuffle` | `true` or `false` |
+| `repeat` | `"off"`, `"all"` or `"one"` |
 
 `GET /api/remote/search?q=…` → `{"results":[{"id":…,"title":…,"artist":…,"album":…}]}`, at most 50,
 the same shape as party search.
@@ -78,7 +83,8 @@ and offbeat answers only peers on its own subnet.
 - `/api/hello` answers whenever the server runs, also with only party mode on.
 - `queue_remove` and `queue_move` count from the first song after the current one, as `queue` does.
   Out of range is 400; a value that is not a number is 400; an unknown song id is 404. `seek` and `volume`
-  are clamped. `play_id` puts the song next and starts it.
+  are clamped. `play_id` puts the song next and starts it. `shuffle` that is not true or false, or `repeat`
+  that is not off, all or one, is 400; both work as the buttons on the computer do and raise `rev`.
 - A queue entry whose song left the library has empty title, artist and album.
 - Also 500 (library unreadable) and 416 with `Content-Range: bytes */size`.
 - Range: only `bytes=N-`. Any other form, or an If-Range that does not match the quoted

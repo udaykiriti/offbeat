@@ -36,6 +36,7 @@ class ClientTest {
                 ex.requestURI.toString() == "/api/remote/state?since=7" -> 200 to """{"changed":false}"""
                 ex.requestURI.path == "/api/remote/state" -> 200 to state
                 ex.requestURI.path == "/api/remote/cmd" -> 200 to """{"ok":true}"""
+                ex.requestURI.path == "/api/unpair" -> 200 to """{"ok":true}"""
                 ex.requestURI.path == "/api/remote/search" -> 200 to """{"results":[{"id":3,"title":"Found","artist":"A"}]}"""
                 ex.requestURI.toString() == "/api/cover?id=17&size=256" -> 200 to "JPEG"
                 else -> 404 to """{"error":"no such song"}"""
@@ -101,6 +102,25 @@ class ClientTest {
         assertEquals("POST /api/remote/cmd Bearer secret {\"cmd\":\"toggle\"}", seen[0])
         assertEquals(5000L, JSONObject(seen[1].substringAfter("secret ")).getLong("value"))
         assertEquals(0, JSONObject(seen[2].substringAfter("secret ")).getJSONObject("value").getInt("to"))
+    }
+
+    @Test
+    fun shuffleAndRepeat() {
+        client().cmd("shuffle", true)
+        client().cmd("repeat", "one")
+        assertEquals("POST /api/remote/cmd Bearer secret {\"cmd\":\"shuffle\",\"value\":true}", seen[0])
+        assertEquals("POST /api/remote/cmd Bearer secret {\"cmd\":\"repeat\",\"value\":\"one\"}", seen[1])
+    }
+
+    @Test
+    fun unpair() {
+        client().unpair()
+        assertEquals("POST /api/unpair Bearer secret {}", seen.last())
+        try {
+            client("stale").unpair(); fail()
+        } catch (e: ApiException) {
+            assertTrue(e.needsPairing)
+        }
     }
 
     @Test

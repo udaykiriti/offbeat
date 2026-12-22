@@ -115,3 +115,10 @@ with the current line marked. When paired and on Wi-Fi the phone takes offbeat's
 put there, after sending its own; a heart changed on the phone after it asked stays. Tests: in `app`
 (lyrics timed, plain, none, not in the catalog, guest refused) and `./gradlew testDebugUnitTest` (LRC,
 playlist merge, likes merge, lyrics download against a fake server).
+
+## Phone app: shuffle, repeat, forget
+The Remote tab has Shuffle and Repeat buttons that show and set offbeat's, as the buttons on the computer do.
+"Forget this computer" now also removes the phone in offbeat (`POST /api/unpair`); when offbeat cannot be
+reached the phone forgets it anyway and says to remove it in Settings. Tests: in `app` (shuffle and repeat
+change the player and `rev`, bad values 400, unpair removes the phone and ends its token, a guest cookie
+cannot unpair) and `./gradlew testDebugUnitTest` (shuffle, repeat and unpair bodies).

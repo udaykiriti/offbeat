@@ -774,6 +774,7 @@ void test_phone_app(const fs::path& dir) {
     assert(status(http(port, request(port, "GET", "/api/remote/state", {}, cookie))) == 401);
     assert(status(http(port, request(port, "GET", "/api/sync/catalog", {}, cookie))) == 401);
     assert(status(http(port, request(port, "GET", "/api/sync/lyrics?id=" + QByteArray::number(one), {}, cookie))) == 401);
+    assert(status(http(port, request(port, "POST", "/api/unpair", {}, cookie))) == 401 && lib.devices().size() == 2);
     assert(status(call("GET", "/api/remote/state", QByteArray(32, '0'))) == 401);
     party->stop();
     assert(party->running() && status(call("GET", "/")) == 404 && status(call("GET", "/api/remote/state", token)) == 200);
@@ -812,6 +813,14 @@ void test_phone_app(const fs::path& dir) {
     assert(cmd("next") == 200 && rig.c.current() == two && cmd("prev") == 200 && rig.c.current() == one);
     assert(cmd("play_id", qint64(three)) == 200 && rig.c.current() == three && (rig.upcoming() == Ids{two}));
     assert(cmd("fly") == 400 && cmd("seek", "soon") == 400 && cmd("play_id") == 400 && cmd("play_id", 99999) == 404 && cmd("queue_add", -1) == 404);
+    qint64 seen = body(call("GET", "/api/remote/state", token))["rev"].toInteger();
+    assert(cmd("shuffle", true) == 200 && rig.c.shuffle() && cmd("repeat", "one") == 200 && rig.c.repeat() == Controller::Repeat::one);
+    state = body(call("GET", "/api/remote/state?since=" + QByteArray::number(seen), token));
+    assert(state["rev"].toInteger() > seen && state["shuffle"] == true && state["repeat"] == "one");
+    seen = state["rev"].toInteger();
+    assert(cmd("shuffle", false) == 200 && !rig.c.shuffle() && cmd("repeat", "off") == 200 && rig.c.repeat() == Controller::Repeat::off);
+    assert(body(call("GET", "/api/remote/state", token))["rev"].toInteger() > seen);
+    assert(cmd("shuffle", 1) == 400 && cmd("shuffle") == 400 && cmd("repeat", "twice") == 400 && cmd("repeat", 2) == 400 && !rig.c.shuffle());
 
     // Search and covers.
     const QByteArray found = call("GET", "/api/remote/search?q=band", token);
@@ -904,6 +913,10 @@ void test_phone_app(const fs::path& dir) {
     assert(status(send(many, token)) == 200);
     const QJsonArray likes = body(call("GET", "/api/likes", token))["ids"].toArray();
     assert(likes.size() == 2 && likes.contains(qint64(one)) && likes.contains(qint64(two)));
+
+    // Unpair removes this phone, and its token stops working.
+    assert(lib.devices().size() == 1 && status(call("POST", "/api/unpair", token)) == 200 && lib.devices().empty());
+    assert(status(call("GET", "/api/remote/state", token)) == 401 && status(call("POST", "/api/unpair", token)) == 401);
     party->stop_phones();
     assert(!party->running());
     rig.c.quit();

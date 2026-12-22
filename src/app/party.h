@@ -51,7 +51,7 @@ public:
     static bool same_subnet(const QHostAddress& peer, const QHostAddress& local, int prefix);
 
 signals:
-    void phones_changed();  // one more paired
+    void phones_changed();  // one more paired, or one unpaired itself
     void history_added();   // plays or likes from a phone
 
 private:

@@ -329,7 +329,7 @@ Party::Reply Party::handle(const QByteArray& method, const QByteArray& target, c
     const QByteArray path = q < 0 ? target : target.left(q), query = q < 0 ? QByteArray() : target.mid(q + 1);
     const bool get = method == "GET";
     if (path == "/api/hello" && get) return {200, json({{"app", "offbeat"}, {"version", OFFBEAT_VERSION}, {"api", 1}})};
-    if (phones_ && (path == "/api/pair" || path == "/api/cover" || path == "/api/history" || path == "/api/likes" || path.startsWith("/api/remote/") ||
+    if (phones_ && (path == "/api/pair" || path == "/api/unpair" || path == "/api/cover" || path == "/api/history" || path == "/api/likes" || path.startsWith("/api/remote/") ||
                     path.startsWith("/api/sync/")))
         return phone(method, path, query, headers, body, peer);
     if (!party_) return error(404, "Not found");
@@ -414,6 +414,11 @@ Party::Reply Party::phone(const QByteArray& method, const QByteArray& path, cons
         if (!device(headers)) return error(401, "Pair this phone again");
         if (get && path == "/api/remote/state") return state(query);
         if (!get && path == "/api/remote/cmd") return command(body);
+        if (!get && path == "/api/unpair") {
+            lib_.remove_device(QCryptographicHash::hash(headers.value("authorization").mid(7).trimmed(), QCryptographicHash::Sha256).toStdString());
+            emit phones_changed();
+            return {200, json({{"ok", true}})};
+        }
         if (get && path == "/api/remote/search") return search(QUrlQuery(QString::fromUtf8(query)).queryItemValue("q", QUrl::FullyDecoded), "results");
         if (get && path == "/api/cover") return cover(query);
         if (get && path == "/api/sync/catalog") return sync_catalog();
@@ -520,6 +525,14 @@ Party::Reply Party::command(const QByteArray& body) {
         const int from = place(v.toObject().value("from")), to = place(v.toObject().value("to"));
         if (from < 0 || to < 0) return error(400, "No such place in the queue");
         controller_.move(from, to);
+    } else if (cmd == "shuffle") {
+        if (!v.isBool()) return error(400, "true or false, please");
+        controller_.set_shuffle(v.toBool());
+    } else if (cmd == "repeat") {
+        using R = Controller::Repeat;
+        const QString r = v.toString();
+        if (r != "off" && r != "all" && r != "one") return error(400, "off, all or one, please");
+        controller_.set_repeat(r == "all" ? R::all : r == "one" ? R::one : R::off);
     } else {
         return error(400, "Unknown command");
     }
