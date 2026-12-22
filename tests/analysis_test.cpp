@@ -1,5 +1,7 @@
 // On synthesised sound, where the right answers are known.
 #include "analysis/analysis.h"
+#include "analysis/fft.h"
+#include "analysis/fingerprint.h"
 
 #include <unistd.h>
 
@@ -8,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <numbers>
@@ -192,6 +195,89 @@ void files() {
     std::filesystem::remove_all(dir);
 }
 
+// The butterflies as they were before they were rearranged to vectorise.
+void textbook_power(std::size_t n, const float* in, float* out) {
+    const std::size_t m = n / 2;
+    std::vector<float> re(m), im(m), co(m), si(m);
+    for (std::size_t i = 0; i < m; ++i) {
+        const double a = -2 * kPi * static_cast<double>(i) / static_cast<double>(n);
+        co[i] = static_cast<float>(std::cos(a));
+        si[i] = static_cast<float>(std::sin(a));
+    }
+    for (std::size_t i = 1, j = 0; i < m; ++i) {
+        std::size_t bit = m >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        re[j] = in[2 * i], im[j] = in[2 * i + 1];
+    }
+    re[0] = in[0], im[0] = in[1];
+    for (std::size_t half = 1; half < m; half *= 2) {
+        const std::size_t step = n / (2 * half);
+        for (std::size_t k = 0; k < half; ++k) {
+            const float c = co[k * step], s = si[k * step];
+            for (std::size_t a = k; a < m; a += 2 * half) {
+                const std::size_t b = a + half;
+                const float r = re[b] * c - im[b] * s, i = re[b] * s + im[b] * c;
+                re[b] = re[a] - r;
+                im[b] = im[a] - i;
+                re[a] += r;
+                im[a] += i;
+            }
+        }
+    }
+    out[0] = (re[0] + im[0]) * (re[0] + im[0]);
+    out[m] = (re[0] - im[0]) * (re[0] - im[0]);
+    for (std::size_t k = 1; k < m; ++k) {
+        const std::size_t j = m - k;
+        const float er = (re[k] + re[j]) / 2, ei = (im[k] - im[j]) / 2;
+        const float dr = (im[k] + im[j]) / 2, di = (re[j] - re[k]) / 2;
+        const float r = er + dr * co[k] - di * si[k], i = ei + dr * si[k] + di * co[k];
+        out[k] = r * r + i * i;
+    }
+}
+
+void vectorised() {
+    // The vectorised FFT gives the same bits as the scalar one, so fingerprints and features do not change.
+    std::mt19937 rng(5);
+    std::normal_distribution<float> noise;
+    for (std::size_t n = 4; n <= 8192; n *= 2) {
+        Fft fft(n);
+        for (int round = 0; round < 3; ++round) {
+            std::vector<float> in(n), want(n / 2 + 1), got(n / 2 + 1);
+            for (float& v : in) v = noise(rng);
+            textbook_power(n, in.data(), want.data());
+            fft.power(in.data(), got.data());
+            assert(std::memcmp(want.data(), got.data(), want.size() * sizeof(float)) == 0);
+        }
+    }
+    // Stereo filters both channels at once. A third, silent channel takes the one-at-a-time way and adds nothing.
+    Samples two, three;
+    for (int i = 0; i < 5 * 44100; ++i) {
+        const float l = static_cast<float>(0.3 * std::sin(i * 0.05)) + noise(rng) * 0.1F, r = noise(rng) * 0.2F;
+        two.insert(two.end(), {l, r});
+        three.insert(three.end(), {l, r, 0});
+    }
+    const Features a = run(two, 2, 44100), b = run(three, 3, 44100);
+    assert((a.loudness == b.loudness && a.peak == b.peak && a.audible_from == b.audible_from && a.audible_to == b.audible_to));
+
+    // And the fingerprint of a known file has not changed.
+    std::string dir = std::filesystem::temp_directory_path() / "offbeat_fingerprint_XXXXXX";
+    assert(mkdtemp(dir.data()));
+    const std::string path = dir + "/noise.wav";
+    Samples x(30 * 22050);
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(0.3 * std::sin(static_cast<double>(i) * (0.02 + 0.01 * static_cast<double>(i / 22050)))) + noise(rng) * 0.1F;
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    const auto bytes = static_cast<std::uint32_t>(x.size() * 4), riff = 36 + bytes;
+    const std::uint32_t fmt[5] = {16, 0x00010003, 22050, 22050 * 4, 0x00200004};
+    std::fwrite("RIFF", 1, 4, f), std::fwrite(&riff, 4, 1, f), std::fwrite("WAVEfmt ", 1, 8, f), std::fwrite(fmt, 4, 5, f);
+    std::fwrite("data", 1, 4, f), std::fwrite(&bytes, 4, 1, f), std::fwrite(x.data(), 4, x.size(), f);
+    std::fclose(f);
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (const std::uint32_t v : fingerprint(path)) hash = (hash ^ v) * 1099511628211ULL;
+    assert(hash == 0xf3c700877c3cde60ULL);  // from the build before the FFT was vectorised
+    std::filesystem::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -201,5 +287,6 @@ int main() {
     keys();
     edges();
     files();
+    vectorised();
     std::puts("analysis: ok");
 }
