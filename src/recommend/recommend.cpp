@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <numeric>
+#include <random>
 #include <utility>
 
 // Every song becomes a point in "sound space": standardised features, scaled so that the squared distance between two
@@ -61,6 +62,8 @@ float key_match(int a, int b) {
     return steps == 2 ? 0.4F : 0.15F;
 }
 
+double uniform(std::uint64_t& state) { return static_cast<double>(scramble(state++) >> 11) * 0x1p-53; }  // 0..1
+
 struct Song {
     Track tag;
     Features sound;
@@ -82,6 +85,12 @@ struct Recommender::Impl {
     std::vector<int> loved;  // the songs whose taste colours others, strongest first
     double now = 0, energy_mean = 0, energy_sd = 0;
     int artists = 0;
+    // Songs played near each other in a session, strongest first, at most kTogether each; strength 0..1.
+    std::vector<std::vector<std::pair<int, float>>> together;
+    std::array<std::pair<float, float>, 3> arms{};  // familiar, rare, new: faded completions and quick skips
+
+    // Favourites: heard three times or more and liked more than not; rare: the rest of what was heard; new.
+    static std::size_t arm(const Song& s) { return s.plays >= 3 && s.good > s.bad ? 0 : s.plays > 0 ? 1 : 2; }
 
     const Song& song(int i) const { return songs[static_cast<std::size_t>(i)]; }
     Song& song(int i) { return songs[static_cast<std::size_t>(i)]; }
@@ -127,21 +136,28 @@ struct Recommender::Impl {
     }
 
     void learn(const std::vector<Play>& plays) {
+        std::vector<double> finished_at(songs.size(), -1e18);
         for (const Play& p : plays) {
             const int i = find(p.track);
             if (i < 0) continue;
             Song& s = song(i);
-            const double age = std::max(0.0, now - static_cast<double>(p.started_at)), heard = p.seconds > 0 ? p.seconds : 0;
+            const double age = std::max(0.0, now - static_cast<double>(p.started_at)), heard = std::isfinite(p.seconds) && p.seconds > 0 ? p.seconds : 0;
             const double share = p.end == PlayEnd::finished ? 1 : s.tag.duration > 0 ? std::min(1.0, heard / s.tag.duration) : heard < 30 ? 0 : 0.5;
             float good = 0, bad = 0;
             if (p.end == PlayEnd::finished) good = 1;
             else if (p.end == PlayEnd::skipped) {
-                if (share < 0.3) bad = 1;
+                if (heard < 30 || share < 0.3) bad = 1;  // gone within 30 s: a clear no
                 else if (share < 0.7) bad = 0.3F;
                 else good = 0.3F;
             }
             if (p.chosen && bad < 1) good += 0.5F;
-            const auto fade = static_cast<float>(std::exp2(-age / (180 * kDay)));
+            // Played again by choice within a day of finishing it: the strongest yes there is.
+            if (p.chosen && p.end == PlayEnd::finished && static_cast<double>(p.started_at) - finished_at[static_cast<std::size_t>(i)] < kDay) good += 0.5F;
+            if (p.end == PlayEnd::finished) finished_at[static_cast<std::size_t>(i)] = static_cast<double>(p.started_at);
+            // Half-life 30 days, so that taste can change, with a tenth that lasts, so that old favourites are not unknown.
+            const auto fade = static_cast<float>(0.1 + 0.9 * std::exp2(-age / (30 * kDay)));
+            // Bandit arms: how autoplay's and the mixes' picks of familiar, rare and new songs went.
+            if (!p.chosen && (good >= 1 || bad >= 1)) (good >= 1 ? arms[arm(s)].first : arms[arm(s)].second) += fade;
             s.good += good * fade, s.bad += bad * fade;
             s.all_good += good, s.all_bad += bad;
             ++s.plays;
@@ -190,6 +206,63 @@ struct Recommender::Impl {
         }
     }
 
+    // Item-to-item co-occurrence from the user's own sessions (a gap of 30 minutes or more ends one): each kept play
+    // pairs with the next three, the nearer the more. Strength is positive PMI, shrunk while the pair is rare.
+    // O(plays) time; memory: the pair counts, then at most kTogether per song.
+    void sessions(const std::vector<Play>& plays) {
+        constexpr std::size_t kTogether = 20, kAhead = 3;
+        together.assign(songs.size(), {});
+        std::unordered_map<std::uint64_t, float> pairs;
+        std::vector<float> single(songs.size());
+        double total = 0;
+        std::vector<int> session;
+        double end = -1e18;
+        const auto close = [&] {
+            for (std::size_t a = 0; a < session.size(); ++a)
+                for (std::size_t b = a + 1; b < std::min(session.size(), a + 1 + kAhead); ++b) {
+                    const int x = std::min(session[a], session[b]), y = std::max(session[a], session[b]);
+                    if (x == y) continue;
+                    const float w = 1 / static_cast<float>(b - a);
+                    pairs[static_cast<std::uint64_t>(x) << 32 | static_cast<std::uint32_t>(y)] += w;
+                    single[static_cast<std::size_t>(x)] += w, single[static_cast<std::size_t>(y)] += w, total += w;
+                }
+            session.clear();
+        };
+        std::vector<const Play*> by_time;  // the library gives them oldest first, but nothing here depends on it
+        for (const Play& p : plays) by_time.push_back(&p);
+        std::stable_sort(by_time.begin(), by_time.end(), [](const Play* a, const Play* b) { return a->started_at < b->started_at; });
+        // shortcut: only the last 100,000 plays count, plenty for one person; raise it if history is kept for decades
+        for (std::size_t k = by_time.size() > 100000 ? by_time.size() - 100000 : 0; k < by_time.size(); ++k) {
+            const Play& p = *by_time[k];
+            const double start = static_cast<double>(p.started_at), heard = std::isfinite(p.seconds) && p.seconds > 0 ? p.seconds : 0;
+            if (start - end >= 1800) close();
+            end = std::max(end, start + heard);
+            const int i = find(p.track);
+            // A skip within 30 s says the two do not go together; stopped plays say nothing either way.
+            if (i >= 0 && (p.end == PlayEnd::finished || (p.end == PlayEnd::skipped && heard >= 30))) session.push_back(i);
+        }
+        close();
+        for (const auto& [key, w] : pairs) {
+            const auto x = static_cast<int>(key >> 32), y = static_cast<int>(key & 0xFFFFFFFFU);
+            const double pmi = std::log(4 * w * total / (static_cast<double>(single[static_cast<std::size_t>(x)]) * single[static_cast<std::size_t>(y)]));
+            if (pmi <= 0) continue;
+            const auto strength = static_cast<float>((1 - std::exp(-pmi)) * w / (w + 1));
+            together[static_cast<std::size_t>(x)].emplace_back(y, strength);
+            together[static_cast<std::size_t>(y)].emplace_back(x, strength);
+        }
+        for (auto& t : together) {
+            std::sort(t.begin(), t.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
+            if (t.size() > kTogether) t.resize(kTogether), t.shrink_to_fit();
+        }
+    }
+
+    float with(int a, int b) const {  // 0..1, how often the user plays these two together
+        for (const auto& [o, w] : together[static_cast<std::size_t>(a)])
+            if (o == b) return w;
+        return 0;
+    }
+    float with(const Song& a, const Song& b) const { return with(static_cast<int>(&a - songs.data()), static_cast<int>(&b - songs.data())); }
+
     static float sound_match(const Song& a, const Song& b) { return std::exp(-square_distance(a.at, b.at)); }
 
     // 0..1
@@ -205,6 +278,7 @@ struct Recommender::Impl {
     // Only says what holds for this song; `to` may be null.
     std::string reason(const Song& s, const Song* to) const {
         if (to == &s) to = nullptr;
+        if (to && with(s, *to) >= 0.3F) return "you often play it with " + to->tag.title;
         if (to && s.analysed && to->analysed && sound_match(s, *to) >= 0.5F) return "similar sound to " + to->tag.title;
         if (s.finishes >= 3 && s.finishes >= 0.7 * s.plays) return "you finish this one often";
         if (s.liked) return "you like this song";
@@ -258,13 +332,22 @@ struct Recommender::Impl {
             const auto back = [&](std::size_t k) -> const Song& { return song(before[have - k]); };
             std::size_t best = 0;
             float best_rank = -1e9F, best_score = 0;
-            // One step in five goes to something hardly played.
-            const bool explore = chance(seed, 77, have) < 0.2F;
+            // Thompson sampling: draw a likely completion rate for familiar, rare and new songs from what happened
+            // to such picks before, and lean this step towards the best draw. Untried arms draw widely, so they get tried.
+            std::size_t lean = 0;
+            {
+                std::mt19937_64 rng(scramble(seed + 77) + have);
+                float top = -1;
+                for (std::size_t a = 0; a < arms.size(); ++a) {
+                    const float x = std::gamma_distribution<float>(1 + arms[a].first)(rng), y = std::gamma_distribution<float>(1 + arms[a].second)(rng);
+                    if (const float theta = x / std::max(x + y, 1e-30F); theta > top) top = theta, lean = a;
+                }
+            }
             for (std::size_t i = 0; i < from.size(); ++i) {
                 const Song& s = song(from[i].song);
                 float score = from[i].base, rank = 0;
                 if (have > 0) {
-                    const float step = match(s, back(1));
+                    const float m = match(s, back(1)), step = m + with(s, back(1)) * (1 - m);
                     if (flow > 0) score = (1 - flow) * score + flow * step;
                     float same = step;
                     for (std::size_t k = 2; k <= std::min<std::size_t>(have, 4); ++k) same = std::max(same, match(s, back(k)));
@@ -274,7 +357,7 @@ struct Recommender::Impl {
                             if (s.artist == back(k).artist) rank -= k <= 2 ? 2 : 0.3F / static_cast<float>(k);
                 }
                 rank += score + 0.08F * chance(seed, static_cast<std::uint64_t>(s.tag.id), have);
-                if (explore) rank += 0.25F * s.expected / static_cast<float>(1 + s.plays);
+                if (arm(s) == lean && s.taste >= 0.45F) rank += 0.15F;  // a pool of songs not turned down
                 if (rank > best_rank) best = i, best_rank = rank, best_score = score;
             }
             out.push_back({from[best].song, std::clamp(best_score, 0.0F, 1.0F)});
@@ -402,6 +485,7 @@ Recommender::Recommender(std::vector<Track> tracks, std::unordered_map<TrackId, 
     d_->artists = static_cast<int>(artists.size());
     d_->place();
     d_->learn(plays);
+    d_->sessions(plays);
 }
 Recommender::~Recommender() = default;
 Recommender::Recommender(Recommender&&) noexcept = default;
@@ -417,7 +501,10 @@ std::vector<Pick> Recommender::similar(TrackId to, std::size_t n) const {
     if (center < 0) return {};
     std::vector<Pick> out;
     for (const Song& s : d_->songs)
-        if (s.tag.id != to) out.push_back({s.tag.id, d_->match(s, d_->song(center)), {}});
+        if (s.tag.id != to) {
+            const float m = d_->match(s, d_->song(center));
+            out.push_back({s.tag.id, m + d_->with(s, d_->song(center)) * (1 - m), {}});
+        }
     n = std::min(n, out.size());
     std::partial_sort(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(n), out.end(),
                       [](const Pick& a, const Pick& b) { return a.score != b.score ? a.score > b.score : a.track < b.track; });
@@ -440,6 +527,9 @@ std::vector<Pick> Recommender::radio(const std::vector<TrackId>& recent, std::si
         // What this stretch should sound like: the last songs, the latest most.
         std::vector<Impl::Scored> all;
         const std::size_t have = before.size(), around = std::min<std::size_t>(have, 3);
+        std::vector<float> with(d_->songs.size());  // played in the same sessions as the last songs
+        for (std::size_t k = 1; k <= around; ++k)
+            for (const auto& [o, w] : d_->together[static_cast<std::size_t>(before[have - k])]) with[static_cast<std::size_t>(o)] += w / static_cast<float>(k);
         for (std::size_t i = 0; i < d_->songs.size(); ++i) {
             if (used[i]) continue;
             const Song& s = d_->songs[i];
@@ -449,6 +539,7 @@ std::vector<Pick> Recommender::radio(const std::vector<TrackId>& recent, std::si
                 weight += 1 / static_cast<float>(k);
             }
             near = weight > 0 ? near / weight : 0.5F;
+            if (weight > 0) near += std::min(1.0F, with[i] / weight) * (1 - near);  // no history: sound and tags alone
             // The noise lets different seeds bring different songs into the pool.
             const float base = 0.45F * near + 0.55F * s.taste - 0.25F * d_->tiredness(s) + 0.06F * chance(seed, static_cast<std::uint64_t>(s.tag.id), have);
             all.push_back({static_cast<int>(i), base});
@@ -558,36 +649,81 @@ std::vector<Pick> Recommender::discover(std::size_t n, std::uint64_t week) const
     return out;
 }
 
-std::vector<TrackId> Recommender::smart_shuffle(const std::vector<TrackId>& tracks, std::uint64_t seed) const {
-    // Looks at a few random songs per step and takes the best, so long lists stay fast and shuffled.
-    std::vector<std::pair<TrackId, int>> left;  // unknown ids (-1) and repeated ones are kept, it is the caller's list
-    std::vector<int> remaining(static_cast<std::size_t>(d_->artists));
-    for (const TrackId id : tracks) {
-        left.emplace_back(id, d_->find(id));
-        if (const int i = left.back().second; i >= 0 && d_->song(i).artist >= 0) ++remaining[static_cast<std::size_t>(d_->song(i).artist)];
+std::vector<std::size_t> spread(const std::vector<int>& group, const std::vector<int>& inner, std::uint64_t seed) {
+    const std::size_t n = group.size();
+    std::uint64_t state = scramble(seed);
+    std::vector<std::size_t> by(n);
+    std::iota(by.begin(), by.end(), 0);
+    std::stable_sort(by.begin(), by.end(), [&](std::size_t a, std::size_t b) { return group[a] < group[b]; });
+    std::vector<std::pair<double, std::size_t>> place;
+    place.reserve(n);
+    for (std::size_t first = 0; first < n;) {
+        std::size_t end = first + 1;
+        if (group[by[first]] >= 0)
+            while (end < n && group[by[end]] == group[by[first]]) ++end;
+        std::vector<std::size_t> members(by.begin() + static_cast<std::ptrdiff_t>(first), by.begin() + static_cast<std::ptrdiff_t>(end));
+        if (!inner.empty() && members.size() > 1) {
+            std::vector<int> keys;
+            for (const std::size_t m : members) keys.push_back(inner[m]);
+            const auto order = spread(keys, {}, state++);
+            std::vector<std::size_t> sorted;
+            for (const std::size_t o : order) sorted.push_back(members[o]);
+            members = std::move(sorted);
+        } else {
+            for (std::size_t i = members.size(); i > 1; --i) std::swap(members[i - 1], members[scramble(state++) % i]);
+        }
+        const auto k = static_cast<double>(members.size());
+        const double start = uniform(state);
+        for (std::size_t j = 0; j < members.size(); ++j)  // jitter: a tenth of the spacing either way
+            place.emplace_back((static_cast<double>(j) + start + 0.2 * (uniform(state) - 0.5)) / k, members[j]);
+        first = end;
     }
-    std::uint64_t draw = 0;
-    const auto random = [&](std::size_t n) { return static_cast<std::size_t>(scramble(seed + 0x9E37U * ++draw) % n); };
-    for (std::size_t i = left.size(); i > 1; --i) std::swap(left[i - 1], left[random(i)]);
+    std::sort(place.begin(), place.end());
+    std::vector<std::size_t> out;
+    out.reserve(n);
+    for (const auto& p : place) out.push_back(p.second);
+    return out;
+}
+
+std::vector<TrackId> Recommender::smart_shuffle(const std::vector<TrackId>& tracks, std::uint64_t seed) const {
+    // A balanced spread first, then a short look ahead in it for smooth steps in sound and to keep one artist apart.
+    std::vector<std::pair<TrackId, int>> left;  // unknown ids (-1) and repeated ones are kept, it is the caller's list
+    std::vector<int> remaining(static_cast<std::size_t>(d_->artists)), artists, albums;
+    for (const TrackId id : tracks) {
+        const int i = d_->find(id);
+        left.emplace_back(id, i);
+        artists.push_back(i < 0 ? -1 : d_->song(i).artist);
+        albums.push_back(i < 0 ? -1 : d_->song(i).album);
+        if (artists.back() >= 0) ++remaining[static_cast<std::size_t>(artists.back())];
+    }
+    {
+        const auto order = spread(artists, albums, seed);
+        std::vector<std::pair<TrackId, int>> spread_out;
+        for (const std::size_t o : order) spread_out.push_back(left[o]);
+        left = std::move(spread_out);
+    }
 
     const auto artist = [&](const std::pair<TrackId, int>& t) { return t.second < 0 ? -1 : d_->song(t.second).artist; };
+    const std::size_t n = left.size();
     int top = remaining.empty() ? 0 : *std::max_element(remaining.begin(), remaining.end());
     std::vector<TrackId> out;
     std::vector<int> before;
-    while (!left.empty()) {
+    for (std::size_t head = 0, waited = 0; head < n; ++head) {
+        const std::size_t count = n - head;
         // An artist with half of what is left must come now, or the songs will clump at the end.
         int due = -1;
-        if (!remaining.empty() && 2 * static_cast<std::size_t>(top) >= left.size()) {
+        if (!remaining.empty() && 2 * static_cast<std::size_t>(top) >= count) {
             const auto it = std::max_element(remaining.begin(), remaining.end());
             top = *it;
-            if (2 * static_cast<std::size_t>(top) > left.size()) due = static_cast<int>(it - remaining.begin());
+            if (2 * static_cast<std::size_t>(top) > count) due = static_cast<int>(it - remaining.begin());
         }
         const int last = out.empty() ? -1 : before.back() < 0 ? -1 : d_->song(before.back()).artist;
-        std::size_t best = 0;
+        std::size_t best = head;
         float best_rank = -1e9F;
-        const auto look = [&](std::size_t i) {
+        for (std::size_t i = head; i < std::min(n, head + 8); ++i) {
             const int a = artist(left[i]);
-            float rank = due >= 0 && a == due ? 5 : 0;
+            // Later in the spread costs a little; the first one may not wait for ever.
+            float rank = (due >= 0 && a == due ? 5 : 0) - 0.1F * static_cast<float>(i - head) + (i == head && waited >= 8 ? 3 : 0);
             if (left[i].second >= 0) {
                 const Song& s = d_->song(left[i].second);
                 for (std::size_t k = 1; k <= std::min<std::size_t>(before.size(), 5); ++k) {
@@ -599,10 +735,9 @@ std::vector<TrackId> Recommender::smart_shuffle(const std::vector<TrackId>& trac
                 }
             }
             if (rank > best_rank) best_rank = rank, best = i;
-        };
-        for (std::size_t k = 0; k < std::min<std::size_t>(left.size(), 16); ++k) look(left.size() <= 16 ? k : random(left.size()));
+        }
         if (best_rank < -5 || (due >= 0 && due != last && artist(left[best]) != due))
-            for (std::size_t i = 0; i < left.size(); ++i)  // none of those would do: search
+            for (std::size_t i = head; i < n; ++i)  // none of those would do: search
                 if (const int a = artist(left[i]); due >= 0 && due != last ? a == due : a < 0 || a != last) {
                     best = i;
                     break;
@@ -610,8 +745,9 @@ std::vector<TrackId> Recommender::smart_shuffle(const std::vector<TrackId>& trac
         if (const int a = artist(left[best]); a >= 0) --remaining[static_cast<std::size_t>(a)];
         out.push_back(left[best].first);
         before.push_back(left[best].second);
-        left[best] = left.back();
-        left.pop_back();
+        waited = best == head ? 0 : waited + 1;
+        std::rotate(left.begin() + static_cast<std::ptrdiff_t>(head), left.begin() + static_cast<std::ptrdiff_t>(best),
+                    left.begin() + static_cast<std::ptrdiff_t>(best) + 1);
     }
     return out;
 }

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <map>
 #include <random>
@@ -297,16 +298,121 @@ void shuffle() {
     assert(std::multiset<TrackId>(odd.begin(), odd.end()) == std::multiset<TrackId>({3, 3, 3, 4, 1000}));
 }
 
+
+// How evenly each artist is spread: per artist with two songs or more, the smallest gap between its songs over the
+// gap it would have if spread perfectly (list length / its songs), averaged. 1 is perfect, Fisher-Yates gets ~0.1.
+double spread_score(const Library& l, const std::vector<TrackId>& list) {
+    std::map<std::string, std::vector<std::size_t>> at;
+    for (std::size_t i = 0; i < list.size(); ++i) at[l.track(list[i]).artist].push_back(i);
+    double sum = 0;
+    int n = 0;
+    for (const auto& [artist, places] : at) {
+        if (places.size() < 2) continue;
+        std::size_t gap = list.size();
+        for (std::size_t i = 1; i < places.size(); ++i) gap = std::min(gap, places[i] - places[i - 1]);
+        sum += std::min(1.0, static_cast<double>(gap) * static_cast<double>(places.size()) / static_cast<double>(list.size())), ++n;
+    }
+    return n ? sum / n : 1;
+}
+
+// Artists of very different sizes, as in a real library: artist k has about 120 / (k + 1) songs.
+Library skewed(int songs) {
+    Library l = make(songs, 1, 6);
+    std::mt19937 rng(11);
+    std::vector<double> weight;
+    for (int k = 0; k < 150; ++k) weight.push_back(1.0 / (k + 1));
+    std::discrete_distribution<int> pick(weight.begin(), weight.end());
+    for (Track& t : l.tracks) {
+        const int a = pick(rng);
+        t.artist = "Artist " + std::to_string(a);
+        t.album = "Album " + std::to_string(a) + "." + std::to_string(rng() % 4);
+    }
+    return l;
+}
+
+void measure() {
+    const Library l = skewed(2000);
+    const Recommender r = l.make();
+    std::vector<TrackId> all;
+    for (const Track& t : l.tracks) all.push_back(t.id);
+    double fy = 0, smart = 0;
+    for (std::uint64_t seed = 0; seed < 20; ++seed) {
+        auto f = all;
+        std::shuffle(f.begin(), f.end(), std::mt19937_64(seed));
+        fy += spread_score(l, f) / 20, smart += spread_score(l, r.smart_shuffle(all, seed)) / 20;
+    }
+    std::printf("shuffle spread (1 = even): Fisher-Yates %.3f, smart %.3f\n", fy, smart);
+    assert(smart > 2 * fy);
+}
+
+void feedback() {
+    Library l = make(400, 40, 4);
+    l.play(10, PlayEnd::finished, 300, 10);
+    l.play(10, PlayEnd::skipped, 3, 3);   // loved long ago, not any more
+    l.play(14, PlayEnd::finished, 300, 10);  // loved long ago, not heard since
+    l.tracks[17].duration = l.tracks[21].duration = 60;
+    l.play(18, PlayEnd::skipped, 5, 2, 25);  // gone within 30 s
+    l.play(22, PlayEnd::skipped, 5, 2, 35);
+    l.play(26, PlayEnd::finished, 5, 1, -1, true), l.play(26, PlayEnd::finished, 4.9, 1, -1, true);  // again the same day
+    l.play(30, PlayEnd::finished, 5, 1, -1, true), l.play(30, PlayEnd::finished, 3, 1, -1, true);
+    const Recommender r = l.make();
+    std::printf("taste: changed %.2f, old favourite %.2f\n", r.taste(10), r.taste(14));
+    assert(r.taste(10) < 0.45F && r.taste(14) > 0.55F);
+    assert(r.taste(18) < r.taste(22) && r.taste(26) > r.taste(30));
+}
+
+void together() {
+    Library l = make(400, 40, 4);
+    std::mt19937 rng(5);
+    for (int day = 40; day >= 1; --day) {  // 302 sounds unlike 1, but is played right after it; other sessions between
+        const std::int64_t at = kNow - (day + 4) * kDay;  // not just heard
+        if (day <= 12) l.plays.push_back({1, at, 200, PlayEnd::finished, true}), l.plays.push_back({302, at + 210, 200, PlayEnd::finished, true});
+        for (int k = 0; k < 3; ++k) l.plays.push_back({static_cast<TrackId>(2 + rng() % 299), at + 5000 + 210 * k, 200, PlayEnd::finished, true});
+    }
+    const Recommender r = l.make(), none = make(400, 40, 4).make();
+    int first = 0;
+    for (std::uint64_t seed = 0; seed < 10; ++seed) {
+        const auto list = r.radio({1}, 10, seed);
+        assert(rank(list, 302) < 6 && (rank(list, 302) > 0 || list[0].reason == "you often play it with Song 1"));
+        first += rank(list, 302) == 0;
+        assert(rank(none.radio({1}, 10, seed), 302) == 10);
+    }
+    std::printf("sessions: played-together song first in radio for %d of 10 seeds, without history never\n", first);
+    assert(first >= 5 && rank(r.similar(1, 5), 302) < 5 && rank(none.similar(1, 5), 302) == 5);
+}
+
+void bandit() {
+    // The same sixty first plays: picked by the user, or by autoplay and finished. Only the second says
+    // autoplay's new songs work, so autoplay brings more new ones.
+    Library chosen = make(400, 40, 4), autoplay = make(400, 40, 4);
+    for (int id = 1; id <= 60; ++id) chosen.play(id, PlayEnd::finished, 3, 1, -1, true), autoplay.play(id, PlayEnd::finished, 3, 1, -1, false);
+    const auto fresh = [](const Library& l) {
+        const Recommender r = l.make();
+        int n = 0;
+        for (std::uint64_t seed = 0; seed < 10; ++seed)
+            for (const Pick& p : r.radio({200}, 30, seed)) n += p.track > 60;
+        return n;
+    };
+    std::printf("bandit: new songs in autoplay, no evidence %d, new songs liked %d of 300\n", fresh(chosen), fresh(autoplay));
+    assert(fresh(autoplay) > fresh(chosen));
+}
+
 void large() {  // must not freeze; the exact speed is measured elsewhere
     Library l = make(20000, 1500, 12);
     std::mt19937 rng(3);
     for (int i = 0; i < 30000; ++i) l.play(1 + rng() % 20000, rng() % 3 ? PlayEnd::finished : PlayEnd::skipped, rng() % 700);
+    const auto t0 = std::chrono::steady_clock::now();
     const Recommender r = l.make();
+    const auto t1 = std::chrono::steady_clock::now();
     check(l, r.radio({1, 2, 3}, 200, 1));
     assert(r.daily_mixes(6, 50, 1).size() == 6);
     std::vector<TrackId> all;
     for (const Track& t : l.tracks) all.push_back(t.id);
+    const auto t2 = std::chrono::steady_clock::now();
     const auto s = r.smart_shuffle(all, 1);
+    const auto t3 = std::chrono::steady_clock::now();
+    const auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    std::printf("20,000 songs, 30,000 plays: learn %.0f ms, radio 200 + 6 mixes %.0f ms, shuffle %.0f ms\n", ms(t0, t1), ms(t1, t2), ms(t2, t3));
     assert(s.size() == all.size() && std::set<TrackId>(s.begin(), s.end()).size() == all.size() && clumps(l, s) == 0);
 }
 
@@ -320,6 +426,10 @@ int main() {
     radio();
     shelves();
     shuffle();
+    measure();
+    feedback();
+    together();
+    bandit();
     large();
     std::puts("recommend: ok");
 }

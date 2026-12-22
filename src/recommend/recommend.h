@@ -23,6 +23,12 @@ struct Mix {
     std::vector<Pick> picks;
 };
 
+// Balanced shuffle (Spotify, 2014): the songs of each group sit at evenly spaced places with a random start and a
+// little jitter, then all groups are merged by place. Inside a group the same is done by `inner` (albums of an
+// artist), or plain random without it. Keys < 0 are groups of their own. Returns a permutation of 0..n-1; the same
+// seed gives the same order. O(n log n). docs/algorithms.md; android PlayQueue does the same.
+std::vector<std::size_t> spread(const std::vector<int>& group, const std::vector<int>& inner, std::uint64_t seed);
+
 class Recommender {
 public:
     Recommender(std::vector<Track> tracks, std::unordered_map<TrackId, Features> features,
