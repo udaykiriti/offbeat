@@ -44,7 +44,11 @@ public:
 
     bool ok() const { return dec_.ok(); }
     const std::string& error() const { return dec_.error(); }
-    std::int64_t frames() const { return std::llround(dec_.duration() * kOut); }  // as promised by the header
+    // as promised by the header; a damaged header's NaN, infinite or absurd length must not reach llround
+    std::int64_t frames() const {
+        const double d = dec_.duration();
+        return std::isfinite(d) && d > 0 ? std::llround(std::min(d, 1e6) * kOut) : 0;
+    }
 
     bool seek(double seconds) {
         in_.clear();
