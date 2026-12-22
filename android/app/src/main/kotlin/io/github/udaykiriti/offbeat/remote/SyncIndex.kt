@@ -1,5 +1,6 @@
 package io.github.udaykiriti.offbeat.remote
 
+import io.github.udaykiriti.offbeat.remote.player.writeWhole
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
@@ -42,9 +43,7 @@ object SyncIndex {
         if (lists.isEmpty()) return
         val o = JSONObject()
         for ((name, ids) in readLists(file) + lists) o.put(name, org.json.JSONArray(ids))
-        val tmp = File(file.path + ".tmp")
-        tmp.writeText(o.toString())
-        if (!tmp.renameTo(file)) throw java.io.IOException("could not write ${file.name}")
+        if (!file.writeWhole(o.toString())) throw java.io.IOException("could not write ${file.name}")
     }
 
     /** The offbeat id of the song at [location], or null when Wi-Fi sync did not put it there. */
@@ -56,8 +55,6 @@ object SyncIndex {
         if (entries.isEmpty()) return
         val songs = JSONObject()
         for ((id, at) in read(file) + entries) songs.put(id.toString(), at)
-        val tmp = File(file.path + ".tmp")
-        tmp.writeText(JSONObject().put("songs", songs).toString())
-        if (!tmp.renameTo(file)) throw java.io.IOException("could not write ${file.name}")
+        if (!file.writeWhole(JSONObject().put("songs", songs).toString())) throw java.io.IOException("could not write ${file.name}")
     }
 }

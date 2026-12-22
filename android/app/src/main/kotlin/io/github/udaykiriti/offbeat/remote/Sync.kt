@@ -1,5 +1,6 @@
 package io.github.udaykiriti.offbeat.remote
 
+import io.github.udaykiriti.offbeat.remote.player.writeWhole
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -128,6 +129,7 @@ class FileSink(private val target: File) : Sink {
         return FileOutputStream(part, append)
     }
     override fun publish() {
+        FileOutputStream(part, true).use { it.fd.sync() }  // on the storage before the rename, so a power cut cannot leave it empty
         if (!part.renameTo(target)) throw IOException("could not rename ${part.name}")
     }
     override fun discard() { part.delete() }
@@ -215,9 +217,7 @@ fun fetchLyrics(client: Client, ids: Collection<Long>, dir: File, cancelled: () 
         val keep = got?.let { File(dir, "$id." + if (it.first) "lrc" else "txt") }
         for (ext in listOf("lrc", "txt")) File(dir, "$id.$ext").takeIf { it != keep }?.delete()
         if (got == null || keep == null) continue
-        val tmp = File(dir, "$id.tmp")
-        tmp.writeText(got.second, Charsets.UTF_8)
-        if (!tmp.renameTo(keep)) throw IOException("could not write ${keep.name}")
+        if (!keep.writeWhole(got.second)) throw IOException("could not write ${keep.name}")
         found++
     }
     return found
