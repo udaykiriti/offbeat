@@ -310,3 +310,27 @@ is shown and offbeat tries again after 15 s, then less often, up to every 2 minu
 bytes between characters, so an emoji or a CJK title is never broken. The switch is there only in builds given a
 Discord application id: `-DOFFBEAT_DISCORD_CLIENT_ID=`. Tests: in `app` (frames, cutting emoji, CJK and 1-letter
 titles, and a fake Discord that checks the handshake, the activity, a seek and a pause).
+
+## Faster with SIMD
+Song analysis and the duplicate finder's listening are faster, with the same results to the bit: the same
+fingerprints, the same duplicates and the same features, so nothing is analysed again. The FFT's butterflies now run
+over neighbouring values, so the compiler turns them into SSE2 vector code that every x86-64 has; stereo files run
+both channels' loudness filters (BS.1770 K-weighting) as one vector of two. No AVX2 path: tried for the FFT, it was
+slower than SSE2. Measured with `tools/bench.cpp` (`cmake --build build --target bench`) on 3 minutes of made-up
+44.1 kHz stereo, Release build, Ryzen 5 5625U, median of 15 runs, middle of 3 sessions:
+
+| | before | after | |
+|---|---|---|---|
+| FFT 1024 points, ×1000 | 4.5 ms | 2.7 ms | 1.7× |
+| FFT 4096 points, ×1000 | 16.6 ms | 9.6 ms | 1.7× |
+| FFT 8192 points, ×1000 | 48.0 ms | 27.4 ms | 1.75× |
+| fingerprint of a song (decoding is 80–95 ms of it) | 174 ms | 140 ms | 1.25× |
+| analysis of a song in memory | 288 ms | 209 ms | 1.38× |
+| analysis of a song from a WAV file | 295 ms | 223 ms | 1.32× |
+| K-weighting alone, stereo (by taking it out) | about 45 ms | about 15 ms | about 3× |
+
+Unchanged, because it would not matter: comparing fingerprints (hash lookups, not bit counting: a `popcnt` version
+was 4 % faster), the equaliser (11 ms for 10 s of sound) and the resampler (most of its 210 ms per song is decoding);
+both play hundreds of times faster than real time. Tests: in `analysis` (the FFT gives the same bits as the textbook
+loop at every size, stereo the same loudness as the one-channel-at-a-time way, and a known file the same fingerprint
+as before).
