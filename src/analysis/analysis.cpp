@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "analysis/fft.h"
+#include "analysis/strip.h"
 #include "decode/decode.h"
 
 // The file streams through once. Loudness, peak and audible range use every sample at the file's own rate; the rest
@@ -190,6 +191,8 @@ public:
         return f;
     }
 
+    std::string strip() const { return strip_.finish(); }
+
 private:
     void close_level() {
         levels_.push_back(level_);
@@ -235,6 +238,7 @@ private:
         std::array<float, kFrame / 2 + 1> p;
         for (std::size_t i = 0; i < kFrame; ++i) w[i] = x[i] * window_[i];
         fft_.power(w.data(), p.data());
+        strip_.add(p.data(), p.size(), low_rate_ / kFrame);
 
         auto& now = bands_[seen_ % 3];
         for (std::size_t b = 0; b < kBands; ++b) {
@@ -471,6 +475,7 @@ private:
     std::vector<float> rise_;
     std::size_t seen_ = 0, loud_frames_ = 0, key_frames_ = 0;
     double centroid_ = 0;
+    StripMaker strip_;
     std::array<double, kMfcc> mfcc_sum_{}, mfcc_square_{};
 
     std::vector<float> key_in_ = std::vector<float>(kKeyFrame), key_power_ = std::vector<float>(kKeyFrame / 2 + 1);
@@ -480,7 +485,7 @@ private:
 
 }  // namespace
 
-std::optional<Features> analyse(const std::string& path, std::string* error, const std::atomic<bool>* cancel) {
+std::optional<Features> analyse(const std::string& path, std::string* error, const std::atomic<bool>* cancel, std::string* strip) {
     if (error) error->clear();
     Decoder dec(path, 0, 0);
     if (!dec.ok() || dec.rate() <= 0 || dec.channels() <= 0) {
@@ -502,14 +507,19 @@ std::optional<Features> analyse(const std::string& path, std::string* error, con
         if (error) *error = "there is no sound in this file";
         return std::nullopt;
     }
-    return a.finish();
+    const Features f = a.finish();  // first: it measures what is left
+    if (strip) *strip = a.strip();
+    return f;
 }
 
-Features analyse_samples(const float* samples, std::size_t frames, int channels, int rate) {
+Features analyse_samples(const float* samples, std::size_t frames, int channels, int rate, std::string* strip) {
+    if (strip) strip->clear();
     if (!samples || frames == 0 || channels <= 0 || rate <= 0) return {};
     Analyser a(channels, rate);
     for (std::size_t at = 0; at < frames; at += 16384) a.push(samples + at * static_cast<std::size_t>(channels), std::min<std::size_t>(16384, frames - at));
-    return a.finish();
+    const Features f = a.finish();  // first: it measures what is left
+    if (strip) *strip = a.strip();
+    return f;
 }
 
 }  // namespace offbeat

@@ -2,10 +2,12 @@
 #include "analysis/analysis.h"
 #include "analysis/fft.h"
 #include "analysis/fingerprint.h"
+#include "analysis/strip.h"
 
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -195,6 +197,80 @@ void files() {
     std::filesystem::remove_all(dir);
 }
 
+// Mean red, green and blue of a strip.
+std::array<double, 3> colour_of(const std::string& strip) {
+    assert(strip.size() == StripMaker::kSlices * 3);
+    std::array<double, 3> c{};
+    for (std::size_t i = 0; i < strip.size(); ++i) c[i % 3] += static_cast<unsigned char>(strip[i]) / double(StripMaker::kSlices);
+    return c;
+}
+
+void strips() {
+    std::string strip;
+    analyse_samples(sine(80, 0.5, 6, 2, 44100).data(), 6 * 44100, 2, 44100, &strip);
+    auto c = colour_of(strip);
+    assert(c[0] > 240 && c[1] < 40 && c[2] < 40);  // a low tone is red
+    analyse_samples(sine(800, 0.5, 6, 1, 48000).data(), 6 * 48000, 1, 48000, &strip);
+    c = colour_of(strip);
+    assert(c[1] > 240 && c[0] < 40 && c[2] < 40);  // a middle one green
+    analyse_samples(sine(6000, 0.05, 6, 1, 44100).data(), 6 * 44100, 1, 44100, &strip);
+    c = colour_of(strip);
+    assert(c[2] > 240 && c[0] < 40 && c[1] < 40);  // a high one blue, however quiet: each song is scaled to itself
+
+    // In time order: low, then high; a tone shorter than the slices still fills them.
+    Samples x = sine(100, 0.5, 3, 1, 22050), high = sine(5000, 0.5, 3, 1, 22050);
+    x.insert(x.end(), high.begin(), high.end());
+    analyse_samples(x.data(), x.size(), 1, 22050, &strip);
+    const auto at = [&](std::size_t slice, int c) { return static_cast<unsigned char>(strip[3 * slice + static_cast<std::size_t>(c)]); };
+    // one scale for the whole song: the lows are weighted less, so the red half is the darker one
+    assert(at(10, 0) > 50 && at(10, 1) < 10 && at(10, 2) < 10 && at(500, 2) > 240 && at(500, 0) < 10 && at(500, 1) < 10);
+    analyse_samples(sine(100, 0.5, 0.1, 1, 22050).data(), 2205, 1, 22050, &strip);
+    assert(colour_of(strip)[0] > 100);
+    analyse_samples(silence(2, 22050).data(), 2 * 22050, 1, 22050, &strip);
+    assert(strip == std::string(StripMaker::kSlices * 3, '\0'));
+    analyse_samples(nullptr, 0, 1, 22050, &strip);
+    assert(strip.empty());
+
+    // From a file: the strip of its own, for songs analysed before strips, agrees with the one made on the way.
+    std::string dir = std::filesystem::temp_directory_path() / "offbeat_strip_XXXXXX";
+    assert(mkdtemp(dir.data()));
+    const std::string path = dir + "/low.wav";
+    const Samples y = sine(90, 0.5, 4, 1, 44100);
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    const std::uint32_t bytes = static_cast<std::uint32_t>(y.size() * 4), riff = 36 + bytes, fmt[5] = {16, 0x00010003, 44100, 44100 * 4, 0x00200004};
+    std::fwrite("RIFF", 1, 4, f), std::fwrite(&riff, 4, 1, f), std::fwrite("WAVEfmt ", 1, 8, f), std::fwrite(fmt, 4, 5, f);
+    std::fwrite("data", 1, 4, f), std::fwrite(&bytes, 4, 1, f), std::fwrite(y.data(), 4, y.size(), f);
+    std::fclose(f);
+    c = colour_of(colour_strip(path));
+    assert(c[0] > 240 && c[1] < 40 && c[2] < 40);
+    std::string made;
+    assert(analyse(path, nullptr, nullptr, &made) && colour_of(made)[0] > 240);
+    const std::atomic<bool> cancel{true};
+    assert(colour_strip(path, &cancel).empty() && colour_strip(dir + "/missing.mp3").empty());
+    std::filesystem::remove_all(dir);
+}
+
+// The spectrum's bands: in pitch order, none empty, none shared, within the FFT.
+void bands() {
+    for (const int count : {1, 24, 28, 32, 64}) {
+        const auto edge = log_bands(count, 40, 16000, 48000.0 / 2048, 1025);
+        assert(edge.size() == static_cast<std::size_t>(count) + 1);
+        for (std::size_t b = 0; b + 1 < edge.size(); ++b) assert(edge[b] < edge[b + 1]);
+        assert(edge[0] == 2 && edge.back() <= 1025);
+        assert(std::abs(static_cast<double>(edge.back()) - 16000 / (48000.0 / 2048)) < 1);  // the top is where it should be
+    }
+    // 1 kHz falls in the band whose pitch range holds it
+    const auto edge = log_bands(28, 40, 16000, 48000.0 / 2048, 1025);
+    const std::size_t bin = std::lround(1000 / (48000.0 / 2048));
+    int band = 0;
+    while (edge[static_cast<std::size_t>(band) + 1] <= bin) ++band;
+    assert(band == static_cast<int>(28 * std::log(1000.0 / 40) / std::log(400.0)));
+    // more bands than bins: pushed down, still one bin each
+    const auto tight = log_bands(10, 40, 16000, 1000, 12);
+    for (std::size_t b = 0; b < 10; ++b) assert(tight[b] < tight[b + 1]);
+    assert(tight.back() == 12);
+}
+
 // The butterflies as they were before they were rearranged to vectorise.
 void textbook_power(std::size_t n, const float* in, float* out) {
     const std::size_t m = n / 2;
@@ -288,5 +364,7 @@ int main() {
     edges();
     files();
     vectorised();
+    strips();
+    bands();
     std::puts("analysis: ok");
 }
