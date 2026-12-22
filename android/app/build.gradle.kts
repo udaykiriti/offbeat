@@ -15,6 +15,26 @@ android {
         versionName = "0.1.0"
     }
 
+    // The key stays outside the repo: offbeatKeystore, offbeatKeyAlias and offbeatKeyPassword in
+    // ~/.gradle/gradle.properties. Without them the release build comes out unsigned.
+    val keystore = providers.gradleProperty("offbeatKeystore").orNull
+    signingConfigs {
+        if (keystore != null) create("release") {
+            storeFile = file(keystore)
+            storePassword = providers.gradleProperty("offbeatKeyPassword").get()
+            keyAlias = providers.gradleProperty("offbeatKeyAlias").get()
+            keyPassword = storePassword
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

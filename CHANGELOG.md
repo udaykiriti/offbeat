@@ -102,3 +102,7 @@ computer. Each phone has its own token; the library keeps only a SHA-256 of it, 
 party guest gets none of this, and party mode stays off unless switched on. The same limits hold as for
 party mode; only a paired phone's play history may be larger than 2 KiB. Songs go by library id only, and
 a phone gets only the songs of its lists. Tests: in `app`.
+
+## 15. Phone app release build
+`./gradlew assembleRelease` makes a signed APK of about 80 KB, shrunk with R8. The signing key and its password
+stay outside the repo, in `~/.gradle/gradle.properties`; without them the APK is unsigned.

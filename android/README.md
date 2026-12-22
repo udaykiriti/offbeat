@@ -24,6 +24,17 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 The APK is `app/build/outputs/apk/debug/app-debug.apk`. It is a debug build, signed with the SDK's
 debug key; there is no release signing yet.
 
+## Release build
+
+```sh
+./gradlew assembleRelease   # app/build/outputs/apk/release/app-release.apk
+```
+
+Shrunk with R8 and signed with the key named by `offbeatKeystore`, `offbeatKeyAlias` and `offbeatKeyPassword`
+in `~/.gradle/gradle.properties`. The key is never in this repo. Keep a copy of it somewhere safe: an update
+must be signed with the same key, or the phone refuses it. Without those settings the APK comes out
+unsigned. A phone with the debug build has to uninstall it before installing the release one.
+
 ## Install
 
 With USB debugging on: `adb install app/build/outputs/apk/debug/app-debug.apk`. Or copy the APK to the
