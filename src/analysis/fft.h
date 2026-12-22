@@ -10,7 +10,7 @@ namespace offbeat {
 
 class Fft {
 public:
-    explicit Fft(std::size_t n) : n_(n), m_(n / 2), re_(m_), im_(m_), rev_(m_), cos_(m_), sin_(m_) {
+    explicit Fft(std::size_t n) : n_(n), m_(n / 2), re_(m_), im_(m_), rev_(m_), cos_(m_), sin_(m_), stage_cos_(m_), stage_sin_(m_) {
         for (std::size_t i = 1, j = 0; i < m_; ++i) {
             std::size_t bit = m_ >> 1;
             for (; j & bit; bit >>= 1) j ^= bit;
@@ -22,6 +22,12 @@ public:
             cos_[i] = static_cast<float>(std::cos(a));
             sin_[i] = static_cast<float>(std::sin(a));
         }
+        // The twiddles of the stage with butterflies `half` apart, side by side at [half, 2 * half).
+        for (std::size_t half = 1; half < m_; half *= 2)
+            for (std::size_t k = 0; k < half; ++k) {
+                stage_cos_[half + k] = cos_[k * (n_ / (2 * half))];
+                stage_sin_[half + k] = sin_[k * (n_ / (2 * half))];
+            }
     }
 
     std::size_t size() const { return n_; }
@@ -33,19 +39,14 @@ public:
             re_[rev_[i]] = in[2 * i];
             im_[rev_[i]] = in[2 * i + 1];
         }
+        // Butterfly by butterfly the same sums as the textbook loop, so the result does not change with the vector
+        // width; the inner loop runs over neighbouring values so that it vectorises. The first stages have too few
+        // neighbours, so there the compiler knows how many and vectorises across blocks instead.
         for (std::size_t half = 1; half < m_; half *= 2) {
-            const std::size_t step = n_ / (2 * half);
-            for (std::size_t k = 0; k < half; ++k) {
-                const float c = cos_[k * step], s = sin_[k * step];
-                for (std::size_t a = k; a < m_; a += 2 * half) {
-                    const std::size_t b = a + half;
-                    const float r = re_[b] * c - im_[b] * s, i = re_[b] * s + im_[b] * c;
-                    re_[b] = re_[a] - r;
-                    im_[b] = im_[a] - i;
-                    re_[a] += r;
-                    im_[a] += i;
-                }
-            }
+            if (half == 1) stage<1>(half);
+            else if (half == 2) stage<2>(half);
+            else if (half == 4) stage<4>(half);
+            else stage<0>(half);
         }
         out[0] = (re_[0] + im_[0]) * (re_[0] + im_[0]);
         out[m_] = (re_[0] - im_[0]) * (re_[0] - im_[0]);
@@ -67,10 +68,29 @@ public:
     }
 
 private:
+    template <std::size_t H>
+    void stage(std::size_t half_) {
+        const std::size_t half = H ? H : half_;
+        const float* __restrict c = &stage_cos_[half];
+        const float* __restrict s = &stage_sin_[half];
+        float* __restrict re = re_.data();
+        float* __restrict im = im_.data();
+        for (std::size_t a = 0; a < m_; a += 2 * half)
+#pragma GCC ivdep
+            for (std::size_t k = a; k < a + half; ++k) {
+                const float cc = c[k - a], ss = s[k - a];
+                const float r = re[k + half] * cc - im[k + half] * ss, i = re[k + half] * ss + im[k + half] * cc;
+                re[k + half] = re[k] - r;
+                im[k + half] = im[k] - i;
+                re[k] += r;
+                im[k] += i;
+            }
+    }
+
     std::size_t n_, m_;
     std::vector<float> re_, im_;
     std::vector<std::size_t> rev_;
-    std::vector<float> cos_, sin_;
+    std::vector<float> cos_, sin_, stage_cos_, stage_sin_;
 };
 
 }  // namespace offbeat
