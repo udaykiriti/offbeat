@@ -825,6 +825,7 @@ void test_phone_app(const fs::path& dir) {
     assert(state["queue"][1].toObject()["id"] == qint64(three) && state["duration_ms"].toInteger() == 30'000 && state["playing"] == true);
     assert(cmd("queue_move", QJsonObject{{"from", 1}, {"to", 0}}) == 200 && (rig.upcoming() == Ids{three, two}));
     assert(cmd("queue_move", QJsonObject{{"from", 1}, {"to", 2}}) == 400 && cmd("queue_remove", 2) == 400 && cmd("queue_remove", -1) == 400);
+    assert(cmd("queue_remove", 0.5) == 400 && cmd("queue_remove", 1.5) == 400 && (rig.upcoming() == Ids{three, two}));
     assert(cmd("queue_remove", 0) == 200 && (rig.upcoming() == Ids{two}));
     assert(cmd("pause") == 200 && !rig.c.playing() && cmd("play") == 200 && rig.c.playing() && cmd("toggle") == 200 && !rig.c.playing());
     int seeks = 0;

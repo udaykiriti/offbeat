@@ -496,7 +496,10 @@ Party::Reply Party::command(const QByteArray& body) {
     const QJsonValue v = o.value("value");
     // Places in the queue count from the song after the current one, as in the state.
     const int first = controller_.index() + 1, upcoming = static_cast<int>(controller_.queue().size()) - first;
-    const auto place = [&](const QJsonValue& i) { return i.isDouble() && i.toDouble() >= 0 && i.toDouble() < upcoming ? first + i.toInt() : -1; };
+    const auto place = [&](const QJsonValue& i) {
+        const qint64 n = i.toInteger(-1);  // -1 also for 1.5 or "1"
+        return n >= 0 && n < upcoming ? first + static_cast<int>(n) : -1;
+    };
     if (cmd == "play") {
         if (!controller_.playing()) controller_.toggle();
     } else if (cmd == "pause") {
