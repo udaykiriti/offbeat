@@ -82,3 +82,15 @@ which offbeat song is where, for the phone player. `docs/protocol-sync.md` has t
 does not answer them yet, that follows with its LAN server. Tests: in `./gradlew testDebugUnitTest`
 (catalog, plan, playlists against USB sync's, resume against a fake server, partials removed on a dropped
 connection and on cancel, the index).
+
+## 13. Phone app: player
+The Player tab plays the music in the phone's Music folder: songs, albums, artists, the .m3u8 playlists
+that sync writes there, and liked songs. Gapless through the platform player, a notification with
+lock-screen and Bluetooth controls, pauses for calls and when headphones come out, queue, shuffle and
+repeat. It asks to read music at first use, says why, and never changes or deletes a file; it also works
+without pairing. Every play is kept the way offbeat keeps its own (time heard, how it ended) together
+with heart changes, and sent in batches when the phone is paired and on Wi-Fi; entries leave the phone
+only after offbeat takes them. offbeat's side of `/api/history` (docs/protocol-history.md) follows, and
+songs that sync put on the phone are reported by offbeat id, others by artist, title and length. No lyrics: Android
+11 and later do not let an app read the .lrc files next to the songs. Tests: `./gradlew testDebugUnitTest`
+(time heard, m3u8 reading, queue, shuffle and repeat, history batches against a fake server that fails once).

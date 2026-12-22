@@ -3,7 +3,10 @@
 A phone app for offbeat. A remote control: see what offbeat plays on the computer, play, pause, skip,
 seek, change the volume, look at the queue and remove songs from it, and search the library to play or add
 songs. Wi-Fi sync (Sync tab): tick Liked songs and playlists and copy them into the phone's Music/ folder,
-laid out as offbeat's USB "Send to phone…" does. A player of its own (Player tab) comes later.
+laid out as offbeat's USB "Send to phone…" does. And a player of its own (Player tab): the music in the
+phone's Music folder, by song, album, artist, playlist (.m3u8) or heart, gapless, with lock-screen and
+Bluetooth controls. It never changes or deletes a music file. What it plays goes back to offbeat's history
+when the phone is paired and on Wi-Fi.
 
 It talks only to offbeat on your own Wi-Fi, over the protocol in [../docs/protocol.md](../docs/protocol.md).
 No account, no internet, no Google services, no analytics. It refuses any address that is not a home

@@ -17,9 +17,11 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.github.udaykiriti.offbeat.remote.player.HistoryUpload
+import io.github.udaykiriti.offbeat.remote.player.PlayerScreen
 import java.util.concurrent.Executors
 
-/** Connect screen, then three tabs: Remote (11), Sync (12) and Player (13, later). */
+/** Connect screen, then three tabs: Remote (11), Sync (12) and Player (13). */
 class MainActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
     val main = Handler(Looper.getMainLooper())
@@ -27,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var frame: FrameLayout
     private var remote: RemoteScreen? = null
     private var sync: SyncScreen? = null
+    private var player: PlayerScreen? = null
     private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,18 +37,25 @@ class MainActivity : Activity() {
         frame = FrameLayout(this).apply { fitsSystemWindows = true }
         setContentView(frame)
         if (prefs.getString("token", null) == null) showConnect() else showTabs()
+        HistoryUpload.sendSoon(this)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == PlayerScreen.PERMISSION_REQUEST) player?.start()
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
         remote?.takeIf { it.shown }?.start()
+        player?.start()
     }
 
     override fun onPause() {
         super.onPause()
         resumed = false
         remote?.stop() // no polling in the background
+        player?.stop()
     }
 
     override fun onDestroy() {
@@ -80,6 +90,8 @@ class MainActivity : Activity() {
         remote = null
         sync?.hide()
         sync = null
+        player?.stop()
+        player = null
         var base: String? = null
         val box = column()
         box.addView(TextView(this).apply { text = "Connect to offbeat"; textSize = 22f })
@@ -101,7 +113,17 @@ class MainActivity : Activity() {
         }
         val pair = Button(this).apply { text = "Pair"; visibility = View.GONE }
         val status = TextView(this).apply { text = message }
-        listOf(address, connect, code, pair, status).forEach(box::addView)
+        val local = Button(this).apply {
+            text = "Just play the music on this phone"
+            setOnClickListener {
+                val screen = PlayerScreen(this@MainActivity)
+                player = screen
+                frame.removeAllViews()
+                frame.addView(screen.view)
+                screen.start()
+            }
+        }
+        listOf(address, connect, code, pair, status, local).forEach(box::addView)
 
         connect.setOnClickListener {
             val url = baseUrlFor(address.text.toString())
@@ -161,8 +183,11 @@ class MainActivity : Activity() {
 
         val content = FrameLayout(this)
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val music = PlayerScreen(this)
         fun select(name: String) {
             screen.stop()
+            music.stop()
+            player = null
             screen.shown = name == "Remote"
             syncScreen.hide()
             content.removeAllViews()
@@ -175,7 +200,11 @@ class MainActivity : Activity() {
                     content.addView(syncScreen.view)
                     syncScreen.show()
                 }
-                // Seam for feature 13.
+                "Player" -> {
+                    player = music
+                    content.addView(music.view)
+                    if (resumed) music.start()
+                }
                 else -> content.addView(TextView(this).apply {
                     text = "$name: coming in a later version."
                     gravity = Gravity.CENTER

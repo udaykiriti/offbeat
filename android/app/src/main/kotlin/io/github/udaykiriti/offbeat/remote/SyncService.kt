@@ -155,6 +155,7 @@ class SyncService : Service() {
         prefs.edit().putStringSet("synced_lists", mine.map { "${it.key}\t${it.value}" }.toSet()).apply()
         if (Build.VERSION.SDK_INT < 29 && scan.isNotEmpty()) MediaScannerConnection.scanFile(this, scan.toTypedArray(), null, null)
 
+        io.github.udaykiriti.offbeat.remote.player.HistoryUpload.sendSoon(this)  // on Wi-Fi and paired just now, so a good moment to hand over plays
         return buildString {
             append("Done: $copied copied, ${plan.skipped} already there.")
             if (leftAlone > 0) append(" $leftAlone left alone: a different file has that name.")
