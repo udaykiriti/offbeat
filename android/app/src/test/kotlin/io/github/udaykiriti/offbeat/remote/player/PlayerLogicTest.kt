@@ -215,10 +215,54 @@ class PlayerLogicTest {
         val p = PlayStats(f)
         p.record(1, 100); p.record(2, 300); p.record(1, 200); p.record(3, 50)
         val s = p.read()
-        assertEquals(PlayStats.Entry(2, 200), s[1])
+        assertEquals(2, s[1]!!.count); assertEquals(200L, s[1]!!.last)
         assertEquals(listOf(2L, 1L, 3L), PlayStats.recent(s, 10))
         assertEquals(listOf(1L, 2L), PlayStats.most(s, 2))
         assertEquals(emptyMap<Long, PlayStats.Entry>(), PlayStats.parse("1 x 2\n\n3 4"))
+    }
+
+    @Test fun playStatsFadeAndWeigh() {
+        val day = 86_400_000L
+        // A file from before the score: the count stands in.
+        assertEquals(PlayStats.Entry(4, 9, 4.0), PlayStats.parse("7 4 9\n")[7])
+        assertEquals(emptyMap<Long, PlayStats.Entry>(), PlayStats.parse("7 4 9 x\n7 4 9 -1\n7 4 9 NaN"))
+        val f = File.createTempFile("plays", ".txt").apply { deleteOnExit() }
+        val p = PlayStats(f)
+        repeat(10) { p.record(1, 1000 * day + it) }                          // loved four months ago
+        repeat(3) { p.record(2, 1120 * day + it) }                           // played now
+        repeat(5) { p.record(3, 1120 * day + it, heardMs = 5_000, finished = false) }  // skipped at once
+        p.record(4, 1120 * day, heardMs = 60_000, finished = false)          // half heard
+        assertEquals(listOf(2L, 1L, 4L, 3L), PlayStats.most(p.read(), 4))
+        assertEquals(4, p.read().size)
+    }
+
+    @Test fun balancedShuffleSpreadsArtists() {
+        // 300 songs: artist k has about 60 / (k + 1); album = artist and a number.
+        val rnd = Random(4)
+        val weights = (0 until 40).map { 1.0 / (it + 1) }
+        val songs = (0 until 300).map { i ->
+            var x = rnd.nextDouble() * weights.sum(); var a = 0
+            while (x > weights[a]) { x -= weights[a]; a++ }
+            "a$a" to "a$a.${i % 3}"
+        }
+        fun score(order: List<Int>): Double {  // per artist: smallest gap over the even gap, averaged
+            val at = order.indices.groupBy { songs[order[it]].first }.values.filter { it.size > 1 }
+            return at.sumOf { p -> minOf(1.0, p.zipWithNext { x, y -> y - x }.min() * p.size / order.size.toDouble()) } / at.size
+        }
+        var plain = 0.0; var spread = 0.0; var clumps = 0
+        for (seed in 0 until 20) {
+            val o = PlayQueue.balanced(songs, Random(seed), { it.first }, { it.second })
+            assertEquals(songs.indices.toList(), o.sorted())
+            assertEquals(o, PlayQueue.balanced(songs, Random(seed), { it.first }, { it.second }))
+            clumps += o.zipWithNext().count { (x, y) -> songs[x].first == songs[y].first }
+            spread += score(o) / 20; plain += score(songs.indices.shuffled(Random(seed))) / 20
+        }
+        println("balanced shuffle: spread $spread, plain shuffle $plain, clumps $clumps in 20 lists")
+        assertTrue(spread > 2 * plain && clumps <= 20)
+        // The queue keeps the current song first and shuffles the rest the same way.
+        val q = PlayQueue<Pair<String, String>>(Random(1), { it.first }, { it.second })
+        q.set(songs, 5); q.setShuffle(true)
+        assertEquals(songs[5], q.current); assertEquals(299, q.upcoming().size)
     }
 
     @Test fun queueUpcomingAndJump() {

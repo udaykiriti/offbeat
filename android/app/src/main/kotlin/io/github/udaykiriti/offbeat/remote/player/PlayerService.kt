@@ -62,7 +62,7 @@ class PlayerService : Service() {
         fun statsFile(ctx: Context) = java.io.File(ctx.filesDir, "plays.txt")
     }
 
-    val queue = PlayQueue<Song>()
+    val queue = PlayQueue<Song>(artist = { it.artist }, album = { it.album })
     var listener: (() -> Unit)? = null
     val likes by lazy { Likes(this) }
 
@@ -289,7 +289,7 @@ class PlayerService : Service() {
         val s = queue.current ?: return
         val chose = chosen
         if (c.counts) disk.execute {
-            PlayStats(statsFile(this)).record(s.id, c.startedAt)
+            PlayStats(statsFile(this)).record(s.id, c.startedAt, c.heardMs, end == "finished")
             HistoryFile(this).add(PlayEvent(id = offbeatId(s), title = s.title, artist = s.artist, album = s.album,
                 durationMs = s.durationMs, playedAt = c.startedAt, msPlayed = c.heardMs, end = end, chosen = chose,
                 likedChange = null))

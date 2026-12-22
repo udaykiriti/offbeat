@@ -138,6 +138,9 @@ fun subtitle(s: Song) = listOf(s.artist, s.album).filter(String::isNotEmpty).joi
 data class Album(val name: String, val artist: String, val songs: List<Song>)
 data class Artist(val name: String, val songs: List<Song>, val albums: List<Album>)
 
+// Shuffle buttons hand the player a list already in balanced shuffle order (PlayQueue.balanced).
+private fun balanced(songs: List<Song>) = PlayQueue.balanced(songs, kotlin.random.Random.Default, Song::artist, Song::album).map(songs::get)
+
 /** The phone's music, grouped the ways the Library shows it, and what was played here. */
 class Music(val songs: List<Song>, val playlists: List<Playlist>, val stats: Map<Long, PlayStats.Entry>) {
     val byId = songs.associateBy { it.id }
@@ -312,7 +315,7 @@ private fun HomeScreen(m: Music, snap: Snap, open: (String) -> Unit, onSeeAll: (
             item {
                 Row(Modifier.padding(horizontal = Space.m, vertical = Space.s), Arrangement.spacedBy(12.dp)) {
                     QuickCard(Ic.Shuffle, stringResource(R.string.shuffle_all), pluralStringResource(R.plurals.songs, m.songs.size, m.songs.size),
-                        Modifier.weight(1f)) { PlayerService.play(ctx, m.songs.shuffled(), 0) }
+                        Modifier.weight(1f)) { PlayerService.play(ctx, balanced(m.songs), 0) }
                     QuickCard(Icons.Filled.Favorite, stringResource(R.string.liked_songs), pluralStringResource(R.plurals.songs, liked.size, liked.size),
                         Modifier.weight(1f)) { if (liked.isNotEmpty()) PlayerService.play(ctx, liked, 0) else onSeeAll(Shelf.LIKED) }
                 }
@@ -421,7 +424,7 @@ private fun SongList(list: List<Song>, playingId: Long?, letters: Boolean = fals
                 Row(Modifier.fillMaxWidth().padding(start = Space.m, end = Space.s), verticalAlignment = Alignment.CenterVertically) {
                     Text(pluralStringResource(R.plurals.songs, list.size, list.size), Modifier.weight(1f),
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton({ PlayerService.play(ctx, list.shuffled(), 0) }) {
+                    TextButton({ PlayerService.play(ctx, balanced(list), 0) }) {
                         Icon(Ic.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(Space.s)); Text(stringResource(R.string.shuffle))
                     }
                 }
@@ -485,7 +488,7 @@ private fun DetailPage(
                         style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
                     Text(stringResource(R.string.count_and_size, pluralStringResource(R.plurals.songs, songs.size, songs.size), minutes(total)),
                         Modifier.padding(top = Space.xs), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    PlayShuffle({ PlayerService.play(ctx, songs, 0) }, { PlayerService.play(ctx, songs.shuffled(), 0) },
+                    PlayShuffle({ PlayerService.play(ctx, songs, 0) }, { PlayerService.play(ctx, balanced(songs), 0) },
                         Modifier.widthIn(max = 420.dp).padding(vertical = Space.m))
                 }
             }

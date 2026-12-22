@@ -3,7 +3,12 @@ package io.github.udaykiriti.offbeat.remote.player
 import kotlin.random.Random
 
 // Queue order, shuffle and repeat. No Android types, so it is tested on the JVM.
-class PlayQueue<T>(private val random: Random = Random.Default) {
+// `artist` and `album` let shuffle keep songs of one artist and of one album apart; blank: a group of its own.
+class PlayQueue<T>(
+    private val random: Random = Random.Default,
+    private val artist: (T) -> String = { "" },
+    private val album: (T) -> String = { "" },
+) {
     enum class Repeat { OFF, ALL, ONE }
 
     var items: List<T> = emptyList(); private set
@@ -30,10 +35,11 @@ class PlayQueue<T>(private val random: Random = Random.Default) {
         else { val at = order.getOrNull(pos); order = items.indices.toList(); pos = at ?: -1 }
     }
 
-    // The current song stays first; the rest follow in random order.
+    // The current song stays first; the rest follow in a balanced shuffle.
     private fun reshuffle() {
         val at = order.getOrNull(pos) ?: return
-        order = listOf(at) + items.indices.filter { it != at }.shuffled(random)
+        val rest = items.indices.filter { it != at }
+        order = listOf(at) + balanced(rest.map { items[it] }, random, artist, album).map { rest[it] }
         pos = 0
     }
 
@@ -68,5 +74,42 @@ class PlayQueue<T>(private val random: Random = Random.Default) {
         if (pos < 0 || k < 0 || pos + 1 + k >= order.size) return null
         pos += 1 + k
         return current
+    }
+
+    companion object {
+        /**
+         * Balanced shuffle, as offbeat's desktop `spread` in src/recommend (docs/algorithms.md): each artist's songs
+         * at evenly spaced places with a random start and a little jitter, albums spread the same way inside an
+         * artist, all merged by place; then a song next to one by the same artist swaps with a nearby one that fits.
+         * Returns a permutation of the indices of [items]. O(n log n).
+         */
+        fun <T> balanced(items: List<T>, random: Random, artist: (T) -> String, album: (T) -> String): List<Int> {
+            val keys = items.map(artist)
+            val order = spread(items.indices.toList(), keys, random) { members ->
+                spread(members, members.map { album(items[it]) }, random) { it.shuffled(random) }
+            }.toMutableList()
+            val a = { i: Int -> keys[order[i]].ifBlank { null } }
+            for (i in 1 until order.size) {
+                if (a(i) == null || a(i) != a(i - 1)) continue
+                // shortcut: looks 32 places ahead; one artist with most of the list keeps a few clumps
+                val j = (i + 1 until minOf(order.size, i + 33)).firstOrNull { j ->
+                    a(j) != a(i - 1) && (j + 1 >= order.size || a(j + 1) != a(i)) && a(j - 1) != a(i) && (i + 1 >= order.size || a(j) != a(i + 1))
+                } ?: continue
+                order[i] = order[j].also { order[j] = order[i] }
+            }
+            return order
+        }
+
+        // `members` grouped by `keys` (blank: alone), each group's songs at (j + start ± jitter) / size, merged.
+        private fun spread(members: List<Int>, keys: List<String>, random: Random, inner: (List<Int>) -> List<Int>): List<Int> {
+            val groups = members.indices.groupBy { k -> keys[k].ifBlank { "\u0000$k" } }
+            val place = ArrayList<Pair<Double, Int>>(members.size)
+            for ((_, idx) in groups.toSortedMap()) {
+                val inGroup = if (idx.size > 1) inner(idx.map { members[it] }) else idx.map { members[it] }
+                val start = random.nextDouble()
+                inGroup.forEachIndexed { j, m -> place += (j + start + 0.2 * (random.nextDouble() - 0.5)) / inGroup.size to m }
+            }
+            return place.sortedWith(compareBy({ it.first }, { it.second })).map { it.second }
+        }
     }
 }
