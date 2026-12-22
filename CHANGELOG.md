@@ -45,3 +45,11 @@ Settings has "Find duplicates…". Each song gets a fingerprint of its sound, ke
 changes, and an index finds the pairs worth comparing. Copies are shown side by side with format, bit rate,
 the length that really plays and size, the best one first. Files are never changed or deleted.
 Measured on 398 songs and 240 altered copies: all copies found, no other songs mixed up. Tests: in `app`.
+
+## 9. Phone sync
+Settings, and the right-click menu of a playlist, have "Send to phone…". It copies liked songs and the ticked
+playlists to an Android phone (MTP) or a USB disk as Music/Artist/Album/song, with names that FAT accepts and
+an .m3u8 for each list. Songs already there with the same size are skipped. Each file is written as .part and
+renamed when whole; a pulled cable or a full disk stops the copy, leaves no half file and says how many songs
+made it. A file on the phone that offbeat did not put there is never replaced, and the library's own files are
+never touched. Tests: in `app`.

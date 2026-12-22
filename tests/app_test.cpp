@@ -5,6 +5,7 @@
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPushButton>
+#include <QTemporaryDir>
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
@@ -454,6 +455,89 @@ void test_duplicates(const fs::path& dir) {
     assert(lib.fingerprints().size() == 2);
 }
 
+void test_phone(const fs::path& dir) {
+    assert(safe_name("AC/DC: Live? <1> \"x\" *|\\ ..  ") == "AC_DC_ Live_ _1_ _x_ ___" && safe_name("...") == "_" && safe_name("a\tb") == "a_b");
+    const fs::path music = dir / "phone-music";
+    fs::create_directories(music / "x");
+    const auto song = [&](const std::string& file, const std::string& artist, const std::string& album, double seconds) {
+        Track t;
+        t.path = music / file, t.title = fs::path(file).stem(), t.artist = artist, t.album = album, t.duration = 1;
+        write_wav(t.path, t.title, artist, album, seconds);
+        return t;
+    };
+    const Track a = song("a.wav", "AC/DC", "Live?", 1), b = song("b.wav", "", "", 1.5), c = song("x/a.wav", "AC/DC", "Live?", 0.5);
+    Track gone = a;
+    gone.path = music / "gone.wav";
+    const SyncPlan plan = plan_sync({{"Road: trip", {a, b, gone}}, {"Liked songs", {c, a}}});
+    assert(plan.files.size() == 3 && plan.files[0].to == "AC_DC/Live_/a.wav" && plan.files[1].to == "Unknown artist/Unknown album/b.wav");
+    assert(plan.files[2].to == "AC_DC/Live_/a (2).wav" && plan.lists.size() == 2 && plan.lists[0].first == "Road_ trip.m3u8");
+    assert(plan.lists[1].second == "#EXTM3U\n# offbeat\n#EXTINF:1,AC/DC - a\nAC_DC/Live_/a (2).wav\n#EXTINF:1,AC/DC - a\nAC_DC/Live_/a.wav\n");
+    const auto read = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto no_parts = [](const QTemporaryDir& d) {
+        for (const auto& e : fs::recursive_directory_iterator(d.path().toStdString())) assert(e.path().extension() != ".part");
+    };
+
+    QTemporaryDir phone;
+    const fs::path to = phone.path().toStdString(), copy_b = to / "Music/Unknown artist/Unknown album/b.wav";
+    std::vector<int> seen;
+    SyncResult r = run_sync(plan, to, [&](int done, int total, const std::string&) { seen.push_back(done), assert(total == 3); });
+    assert(r.error.empty() && r.copied == 3 && r.skipped == 0 && !r.cancelled && (seen == std::vector{0, 1, 2, 3}));
+    assert(read(to / "Music/AC_DC/Live_/a (2).wav") == read(c.path) && read(copy_b) == read(b.path));
+    assert(read(to / "Music/Road_ trip.m3u8") == plan.lists[0].second && read(to / "Music/Liked songs.m3u8") == plan.lists[1].second);
+    no_parts(phone);
+    std::ofstream(copy_b, std::ios::binary) << std::string(fs::file_size(b.path), 'z');  // same size: left alone
+    r = run_sync(plan, to);
+    assert(r.error.empty() && r.copied == 0 && r.skipped == 3 && read(copy_b)[0] == 'z');
+    fs::resize_file(copy_b, 10);  // another size: maybe the user's own file, so left alone too
+    std::ofstream(to / "Music/Road_ trip.m3u8", std::ios::binary) << "#EXTM3U\nmine.mp3\n";  // not ours: kept
+    r = run_sync(plan, to);
+    assert(r.error.empty() && r.copied == 0 && r.skipped == 2 && r.kept == 2 && fs::file_size(copy_b) == 10);
+    assert(read(to / "Music/Road_ trip.m3u8") == "#EXTM3U\nmine.mp3\n" && read(to / "Music/Liked songs.m3u8") == plan.lists[1].second);
+    assert(run_sync(plan, dir).error.find("holds songs of your library") != std::string::npos && fs::file_size(a.path) > 100);
+
+    QTemporaryDir cancelled;
+    std::atomic<bool> stop{false};
+    r = run_sync(plan, cancelled.path().toStdString(), [&](int done, int, const std::string&) { stop = done == 1; }, &stop);
+    assert(r.cancelled && r.copied == 2 && r.error.empty() && !fs::exists(cancelled.path().toStdString() + "/Music/Road_ trip.m3u8"));
+    no_parts(cancelled);
+
+    QTemporaryDir locked;  // the folder cannot be made
+    const fs::path ro = locked.path().toStdString() + "/Music";
+    fs::create_directory(ro);
+    fs::permissions(ro, fs::perms::owner_read | fs::perms::owner_exec);
+    r = run_sync(plan, locked.path().toStdString());
+    assert(r.copied == 0 && r.error.starts_with("Cannot make the folder"));
+    fs::permissions(ro, fs::perms::owner_all);
+
+    QTemporaryDir blocked;  // a folder where a song goes is not ours, so it stays
+    const fs::path place = blocked.path().toStdString() + "/Music/Unknown artist/Unknown album/b.wav";
+    fs::create_directories(place);
+    std::ofstream(place / "keep") << "x";
+    r = run_sync(plan, blocked.path().toStdString());
+    assert(r.error.empty() && r.copied == 2 && r.kept == 1 && fs::exists(place / "keep"));
+    const fs::path album = blocked.path().toStdString() + "/Music/AC_DC/Live_";  // and a song that cannot be written
+    fs::remove_all(album / "a (2).wav");
+    fs::permissions(album, fs::perms::owner_read | fs::perms::owner_exec);
+    r = run_sync(plan, blocked.path().toStdString());
+    fs::permissions(album, fs::perms::owner_all);
+    assert(r.error.starts_with("Cannot write") && !fs::exists(album / "a (2).wav"));
+    no_parts(blocked);
+
+    QTemporaryDir sent_to;
+    PhoneDialog d({{"Liked songs", {a}}, {"Road", {a, b}}}, 1, {});
+    d.set_target(sent_to.path());
+    int sent = -1;
+    QObject::connect(&d, &PhoneDialog::sent, [&](int n) { sent = n; });
+    d.send();
+    assert(d.sending());
+    wait_for([&] { return sent >= 0; });
+    const fs::path out = sent_to.path().toStdString() + "/Music";
+    assert(sent == 2 && !d.sending() && d.target() == sent_to.path() && fs::exists(out / "Road.m3u8") && !fs::exists(out / "Liked songs.m3u8"));
+}
+
 // Without ffmpeg an opus file is skipped with a reason, and not given up for good.
 void test_without_ffmpeg(const fs::path& dir) {
     const fs::path music = dir / "opus";
@@ -504,6 +588,7 @@ int main(int argc, char** argv) {
     test_window(dir);
     test_equaliser();
     test_duplicates(dir);
+    test_phone(dir);
     test_without_ffmpeg(dir);
     test_failures(s);  // last: it damages a file
     fs::remove_all(dir);

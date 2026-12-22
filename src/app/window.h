@@ -17,6 +17,7 @@
 #include "app/eqpage.h"
 #include "app/lists.h"
 #include "app/lyricsview.h"
+#include "app/phone.h"
 #include "app/playerbar.h"
 #include "app/worker.h"
 #include "library/library.h"
@@ -114,6 +115,7 @@ private:
     void delete_playlist(std::int64_t id);
     void import_playlist();
     void export_playlist(std::int64_t id);
+    void send_to_phone(std::int64_t playlist);  // 0: none ticked but the liked songs
     const Playlist* playlist(std::int64_t id) const;
     void move_songs(TrackTable* table, const std::vector<int>& rows, int before);
     void remove_songs(TrackTable* table);

@@ -561,12 +561,14 @@ QWidget* Window::make_settings() {
     auto* remove = button(tr("Remove"), "secondary");
     auto* rescan = button(tr("Scan again"), "secondary");
     auto* twins = button(tr("Find duplicates…"), "secondary");
-    for (auto* b : {add, remove, rescan, twins}) row->addWidget(b);
+    auto* phone = button(tr("Send to phone…"), "secondary");
+    for (auto* b : {add, remove, rescan, twins, phone}) row->addWidget(b);
     row->addStretch();
     connect(twins, &QPushButton::clicked, this, [this] {
         go(duplicates);
         if (!duplicates_->searching()) duplicates_->search();
     });
+    connect(phone, &QPushButton::clicked, this, [this] { send_to_phone(0); });
     v->addLayout(row);
     v->addWidget(label(tr("Removing a folder here deletes nothing. Likes, playlists and history come back when you add it again."), "dim"));
     connect(add, &QPushButton::clicked, this, &Window::choose_folder);
@@ -1068,6 +1070,7 @@ void Window::playlist_menu(std::int64_t id, const QPoint& at) {
     if (const auto i = playlist_images_.find(id); i != playlist_images_.end() && !i->second.isNull())
         menu.addAction(tr("Remove image"), this, [&] { set_playlist_image(id, {}); });
     menu.addAction(tr("Export as M3U…"), this, [&] { export_playlist(id); });
+    menu.addAction(tr("Send to phone…"), this, [&] { send_to_phone(id); });
     menu.addSeparator();
     menu.addAction(tr("Delete…"), this, [&] { delete_playlist(id); });
     menu.exec(at);
@@ -1149,6 +1152,22 @@ void Window::export_playlist(std::int64_t id) {
         lib_.export_m3u(QFile::encodeName(file).toStdString(), id);
         toast(tr("Playlist exported"));
     });
+}
+
+void Window::send_to_phone(std::int64_t playlist) {
+    std::vector<SyncList> lists{{tr("Liked songs").toStdString(), {}}};
+    for (const Track& t : catalog_.now().tracks)
+        if (shared_.liked.contains(t.id)) lists[0].tracks.push_back(t);
+    int checked = playlist ? -1 : 0;
+    for (const Playlist& p : playlists_) {
+        if (p.id == playlist) checked = static_cast<int>(lists.size());
+        SyncList& l = lists.emplace_back(SyncList{p.name, {}});
+        for (const TrackId id : p.tracks)
+            if (const Track* t = catalog_.find(id)) l.tracks.push_back(*t);
+    }
+    PhoneDialog d(std::move(lists), checked, qs(lib_.setting("phone_target")), this);
+    connect(&d, &PhoneDialog::sent, this, [&] { guarded([&] { lib_.set_setting("phone_target", d.target().toStdString()); }); });
+    d.exec();
 }
 
 QStringList Window::folders() const { return qs(lib_.setting("folders")).split('\n', Qt::SkipEmptyParts); }
