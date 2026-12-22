@@ -43,6 +43,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +70,7 @@ class Finder(ctx: Context, private val onChange: (List<Found>) -> Unit) {
     private var found = listOf<Found>()
     private val waiting = ArrayDeque<NsdServiceInfo>()  // before Android 14 only one resolve may run at a time
     private var resolving = false
+    private var retries = 0
     private var stopped = false
     private val watching = mutableListOf<Any>()        // NsdManager.ServiceInfoCallback on Android 14 and later
 
@@ -115,7 +118,14 @@ class Finder(ctx: Context, private val onChange: (List<Found>) -> Unit) {
         val info = waiting.removeFirstOrNull() ?: return
         resolving = true
         nsd.resolveService(info, object : NsdManager.ResolveListener {
-            override fun onResolveFailed(i: NsdServiceInfo, error: Int) { main.post { resolving = false; next() } }
+            override fun onResolveFailed(i: NsdServiceInfo, error: Int) {
+                main.post {
+                    resolving = false
+                    // Another app's (or a left screen's) resolve still runs: try again shortly, a few times.
+                    if (error == NsdManager.FAILURE_ALREADY_ACTIVE && retries++ < 10) { waiting.addFirst(info); main.postDelayed(::next, 500) }
+                    else next()
+                }
+            }
             override fun onServiceResolved(i: NsdServiceInfo) {
                 main.post { resolving = false; resolved(i, listOfNotNull(i.host?.hostAddress)); next() }
             }
@@ -142,15 +152,21 @@ class Finder(ctx: Context, private val onChange: (List<Found>) -> Unit) {
 
 private class Target(val url: String, val address: String, val name: String)
 
+private val targetSaver = listSaver<Target?, String>(
+    save = { t -> if (t == null) emptyList() else listOf(t.address, t.name) },
+    restore = { l -> if (l.size < 2) null else baseUrlFor(l[0])?.let { Target(it, l[0], l[1]) } },
+)
+
 /**
  * Pairing: offbeats found on the Wi-Fi (or a typed address), then the 6-digit code from offbeat's Settings.
  * [onPaired] after the token is saved; [onCancel] on Back.
  */
 @Composable
 fun PairFlow(onPaired: () -> Unit, onCancel: () -> Unit) {
-    var manual by remember { mutableStateOf(false) }
-    var target by remember { mutableStateOf<Target?>(null) }
-    var status by remember { mutableStateOf("") }
+    // Saved, so turning the phone keeps the step and the code typed so far.
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var target by rememberSaveable(stateSaver = targetSaver) { mutableStateOf<Target?>(null) }
+    var status by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -279,7 +295,7 @@ private fun FindStep(busy: Boolean, onManual: () -> Unit, onPick: (Found) -> Uni
 @Composable
 private fun ManualStep(busy: Boolean, onConnect: (String) -> Unit) {
     val ctx = LocalContext.current
-    var address by remember { mutableStateOf(ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE).getString("address", "") ?: "") }
+    var address by rememberSaveable { mutableStateOf(ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE).getString("address", "") ?: "") }
     Text("Type the address shown under \"Phone app\" in offbeat's Settings.", style = MaterialTheme.typography.bodyLarge)
     OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Address") },
         placeholder = { Text("192.168.1.20:8642") }, singleLine = true,
@@ -291,7 +307,7 @@ private fun ManualStep(busy: Boolean, onConnect: (String) -> Unit) {
 @Suppress("DEPRECATION")  // the TextFieldState field has no decorationBox to draw six boxes with
 @Composable
 private fun CodeStep(t: Target, busy: Boolean, onPair: (String) -> Unit) {
-    var code by remember { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Text(t.name, style = MaterialTheme.typography.titleLarge)
