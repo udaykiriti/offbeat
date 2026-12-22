@@ -6,7 +6,7 @@ address and 32 in all, headers up to 8 KiB, bodies up to 2 KiB, 10 s for a whole
 
 ## Hello
 
-`GET /api/hello` → `{"app":"offbeat","version":"0.1.0","api":1,"features":["wait","gzip","etag","digest","keep-alive","sent_at"]}`
+`GET /api/hello` → `{"app":"offbeat","version":"0.1.0","api":1,"features":["wait","gzip","etag","digest","keep-alive","sent_at","strip"]}`
 
 No token needed. The app calls it to check that the address it was given really is offbeat. `api` stays 1: every
 call answers as it always did, and each feature below is only used by a phone that asks for it (an older offbeat has
@@ -20,6 +20,7 @@ no `features` and ignores what it does not know, so a newer phone works with it 
 - `keep-alive`: a paired phone (valid token) keeps its connection for more requests, HTTP/1.1, answered in order,
   closed after 10 s without traffic. Everyone else, and every song or waiting answer, gets `Connection: close`.
 - `sent_at`: `/api/history` takes the phone's clock (see protocol-history.md).
+- `strip`: `/api/sync/strip` gives a song's colour strip for the seek bar (see protocol-sync.md).
 
 ## Pairing
 

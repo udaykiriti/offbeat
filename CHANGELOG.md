@@ -355,3 +355,29 @@ the end of a song with crossfade on, the last song in the queue, and the menu in
 
 - Sleep timer: the moon on Now playing opens a sheet with Off, 15, 30, 45 or 60 minutes, 2 hours, or End of this song. The time left shows beside the moon and in the notification. A timed stop fades out over its last 10 seconds, pauses, and puts the volume back for the next Play. End of this song pauses when the song ends, with the next one loaded but not started, gapless or not.
 - Home-screen widget, 4 × 1 and resizable: the cover, title and artist, previous, play or pause, and next, in the dark colours; a tap elsewhere opens the app. With nothing playing it says offbeat, and Play picks up the saved queue where it was left. It is redrawn only when the song, play or pause, or the cover changes.
+
+## Spectrum and colour seek bar
+
+- The spectrum beside the volume has 28 bands spaced by pitch, each low band with an FFT bin of its own (they used
+  to repeat each other), and a small peak above each bar that holds for half a second and then falls. It reads the
+  samples really played from a lock-free tap in the player, so the audio thread never waits or allocates. It stops
+  with no timer left when the music is paused or stopped, the window is minimised or hidden, or animations are off.
+  Measured offscreen at 2× scale: about 30 µs a frame including the repaint, 0.1 % of one core at 30 frames a second.
+- The seek bar paints the song's colours: red for the lows, green for the mids, blue for the highs, the played part
+  bright and the rest dimmed, with a ringed playhead and a focus ring; arrows and Page keys still seek. On light
+  pages the colours are darker. Songs without a strip keep the old look.
+- Strips are made during analysis, in the same pass. Songs analysed before get one in the background at low
+  priority, from a cheap decode of their own, without being analysed again. They live in the library (a new table,
+  forgotten when the file changes); the analysis version is unchanged.
+- Hovering the seek bar shows a small bubble in the accent colour with the time under the mouse and how far that is
+  from now, like "3:50 · +3:46" or "0:52 · −0:12". It glides after the mouse.
+- Settings → Appearance → Animations (on by default) turns off the spectrum and the bubble's glide. With Qt 6.12 the
+  desktop's "reduce motion" does the same.
+- The phone can fetch a song's strip: `GET /api/sync/strip?id=`, 512 RGB slices as raw bytes with an ETag (304 when
+  unchanged), listed as `strip` in hello's features; the format is in docs/protocol-sync.md. api stays 1.
+
+Tests: in `analysis` (low, middle and high tones give red, green and blue strips, in time order, short and silent
+songs, the strip-only pass agrees, the band edges), `library` (stored and read back, asked for only for analysed
+songs, forgotten on change), `player` (the tap with one writer and three readers), `app` (the bubble's text, every
+song's strip after analysis, the lazy pass without re-analysis, the seek bar painted and hovered, the Animations
+switch, and the route with its 304).

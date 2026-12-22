@@ -2,7 +2,7 @@
 
 The phone copies liked songs and chosen playlists into its own `Music/` folder, laid out exactly as
 "Send to phone…" (USB) does it: `Music/<Artist>/<Album>/<file>` and one `<playlist>.m3u8` next to them.
-A song copied over USB is skipped over Wi-Fi and the other way round. All four calls need the token.
+A song copied over USB is skipped over Wi-Fi and the other way round. All five calls need the token.
 
 ### GET /api/sync/catalog
 
@@ -54,6 +54,31 @@ song has none, and, as for `/api/sync/file`, for any id not in the catalog offbe
 
 The phone fetches them for every song of the ticked lists after copying, into its own private storage
 (`lyrics/<id>.lrc` or `.txt`): Android 11 and later do not let an app read files next to the songs.
+
+### GET /api/sync/strip?id=12
+
+The song's colour strip, which offbeat's seek bar paints: what the song sounds like from start to end. Only from an
+offbeat whose `/api/hello` lists the feature `strip`. Any song of the library, not only those of the catalog (the
+remote can show the playing song's strip too), by library id only.
+
+`200` with `Content-Type: application/octet-stream`, `X-Strip-Slices: <n>` and an `ETag`. The body is exactly
+`3 * n` bytes, no header and no padding: n slices of equal length, the first at the song's start and the last at its
+end, each three bytes in this order: red, green, blue, each 0 to 255. One byte per value, so there is no byte order.
+n is 512 today; take it from the body length (`length / 3`), not as fixed, and ignore a body whose length is not a
+multiple of 3. Slice i covers the time from `i / n` to `(i + 1) / n` of the song's duration.
+
+- Red is the power below 250 Hz, green 250 Hz to 2.5 kHz, blue 2.5 kHz to 11 kHz; as amplitudes (square root of
+  the power), the mids weighted 2.5 and the highs 6 against the lows, so an ordinary mix shows all three.
+- One scale for the whole song: the slice values are divided by the 98th percentile of the slices' largest channel
+  (clipped at 1), then raised to the power 0.7, times 255, rounded. So a song's loud parts are bright whatever its
+  loudness, its quiet parts dark, and silence is 0, 0, 0. Songs cannot be compared with each other by brightness.
+- offbeat paints it as it is on a dark page; on a light one it darkens each colour to 70 % so it stands out. The
+  part already played at full strength, the rest at 38 %. A phone may do as it likes with it.
+
+With `If-None-Match` and the ETag the phone has, an unchanged strip is a `304` with no body. The ETag changes only
+when the bytes do (a re-encoded file gets a new strip). `404` for an unknown id, and for a song without a strip
+yet: offbeat makes them in the background, at low priority, so a library analysed before strips existed fills up
+over a while; ask again later, at the next song or sync. A song whose file could not be read stays without one. The strip is about 1.5 KiB, never gzipped.
 
 ### Playlists
 
