@@ -298,3 +298,4 @@ queue).
 - The phone's lock screen and media controls show the song's cover.
 - On the computer, Settings shows the new address after a Wi-Fi change or a new DHCP lease. A pairing code already given out stays the same.
 - On the computer, a damaged file whose header claims an impossible length is treated as having an unknown length.
+- On the phone, a damaged song no longer closes the app when tapped, shuffled or queued next: it is passed over like a song that cannot be played.
