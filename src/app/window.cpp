@@ -742,9 +742,19 @@ QWidget* Window::make_settings() {
         if (QListWidgetItem* item = paired->currentItem()) guarded([&] { lib_.remove_device(item->data(Qt::UserRole).toByteArray().toStdString()); });
         show_paired();
     });
-    connect(pair, &QPushButton::clicked, this, [this, phones_about] {
-        phones_about->setText(tr("In the offbeat app, enter %1 and the code %2. The code works once, for 5 minutes.")
-                                  .arg(QUrl(party_.address()).authority(), party_.pair_code()));
+    const auto pair_text = [this](const QString& code) {
+        return tr("In the offbeat app, enter %1 and the code %2. The code works once, for 5 minutes.").arg(QUrl(party_.address()).authority(), code);
+    };
+    connect(pair, &QPushButton::clicked, this, [this, phones_about, pair_text] {
+        const QString code = party_.pair_code();
+        phones_about->setProperty("pair_code", code);
+        phones_about->setText(pair_text(code));
+    });
+    // Another Wi-Fi or a new DHCP lease: show the new address, keeping a pairing code already given out.
+    connect(&party_, &Party::moved, this, [this, party, party_about, phones_about, phones_hint, pair_text] {
+        if (party->isChecked()) party_about->setText(tr("Open %1 on a phone on this Wi-Fi and enter the code %2").arg(party_.address(), party_.code()));
+        const QString code = phones_about->property("pair_code").toString();
+        if (!code.isEmpty() && phones_about->text() != phones_hint) phones_about->setText(pair_text(code));
     });
     const auto use_phones = [this, phones, phones_about, phones_hint, pair](bool on) {
         pair->setEnabled(on);
