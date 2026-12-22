@@ -218,3 +218,21 @@ what it did after. Back previews where it goes on Android 14 and later. One type
 the main buttons, and no motion when animations are off. `android/tools/fake_offbeat.py` stands in for offbeat for
 design work in the emulator. Tests: `./gradlew testDebugUnitTest` (play counts, recently and most played, the queue
 coming up and jumping in it, and everything before); `python3 android/tools/fake_offbeat.py --self-test`.
+
+## Phone link: faster and sturdier
+The phone's Remote now waits for offbeat to say what changed (long poll) instead of asking every second: a change on
+the computer shows at once (under 50 ms on the test server instead of up to a second) and an idle remote makes one
+request in 25 s instead of 25. Calls share one connection. Big JSON is gzipped (the party search in the tests is a
+third of its size or less), and an unchanged catalog or cover is a 304 with no body; covers stay in the phone's HTTP
+cache. Every synced song is checked against a SHA-256 offbeat sends, written to a pending file first and published
+only when whole and right. A broken download goes on from where it stopped, also in the next run, but never onto a
+part of another version of the song; retries wait longer each time, at random, at most 30 s. Leaving home Wi-Fi stops
+the sync at once and keeps what came. A song deleted on the computer meanwhile is skipped, not the end of the sync.
+When the computer gets a new address offbeat listens on it, and the phone finds it again by name. offbeat's name on
+the Wi-Fi fits 63 bytes and comes back after Avahi restarts. A phone whose clock is off no longer puts plays in the
+future. Pairing codes die after 10 wrong tries from any number of machines, party join takes 30 wrong codes a minute
+in all, one machine may hold 16 connections, and header names are strict. api stays 1: older phones and an older
+offbeat work as before. Tests: `ctest` (a fuzz loop of 300 broken requests, long poll, pipelined requests, gzip,
+304s, SHA-256, deleted and empty songs, clock skew, guessing from many addresses, 63-byte names), `./gradlew
+testDebugUnitTest` (resume after a cut and in the next run, damaged bytes, backoff, one connection for many calls,
+the catalog's 304, finding the computer again), `python3 android/tools/fake_offbeat.py --self-test`.

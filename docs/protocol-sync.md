@@ -22,13 +22,28 @@ artist"; FAT-safe names; "name (2).ext" when two songs would land on one name, c
 The phone uses it as it is and never builds a path itself. `size` is bytes, `mtime` seconds since 1970,
 `duration` whole seconds. Song order inside a playlist is the order of `ids`.
 
+The catalog has an `ETag`; the phone keeps the last one and asks with `If-None-Match`, so an unchanged catalog is a
+`304` of a few hundred bytes. It is gzipped when the phone takes it (about a fifth of the size).
+
 ### GET /api/sync/file?id=12
 
 The song's bytes as `application/octet-stream`, with `Content-Length` and `ETag: "<size>-<mtime>"`.
 `Range: bytes=N-` answers `206 Partial Content` with `Content-Range: bytes N-<size-1>/<size>`, so a broken
 download goes on where it stopped; `If-Range` with the ETag makes offbeat send the whole file (200)
 when the song changed in between. The call takes a library id only, never a path, and offbeat answers
-404 for any id that is not in the catalog it would serve right now. A range past the end is 416.
+404 for any id that is not in the catalog it would serve right now, or whose file is gone. A range past the end is 416.
+
+`Repr-Digest: sha-256=:<base64>:` is the whole song's SHA-256, also on a 206. offbeat makes it once per song and
+version (size and mtime), on a thread of its own, before the answer goes; a big file on a slow disk may take a
+second. The phone hashes what it writes (and what it had of a resumed song) and publishes only a song of the right
+size and hash; a wrong one is downloaded again from the start. From an offbeat without the header: size only.
+
+How the phone downloads: into a pending MediaStore item (Android 10 and later) or `<file>.part`, published only
+when whole and checked. A broken connection resumes with `Range` and `If-Range`, up to 5 tries with full-jitter
+backoff (1, 2, 4... at most 30 s). Off Wi-Fi, cancelled or still broken, the part stays and the next run goes on from
+there, but only for the same `ETag` the part was started with; any other version starts over. A 404 drops the part
+and that song only; the rest still come. One song at a time: one TCP stream already fills home Wi-Fi, and offbeat
+serves from one thread.
 
 ### GET /api/sync/lyrics?id=12
 

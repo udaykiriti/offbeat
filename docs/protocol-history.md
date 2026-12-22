@@ -27,6 +27,9 @@ alone takes bodies up to 256 KiB (the 2 KiB limit holds for every other call).
   local one: every play heard for more than 0 ms is kept, and the recommender weighs it by how much
   was heard and how it ended. `ms_played` 0 is a like change only.
 - `liked_change`: `"like"`, `"unlike"` or `null`. Applied in `played_at` order.
+- `sent_at` (next to `entries`, optional): the phone's clock in unix ms when it sent the batch. When it differs from
+  offbeat's by more than 5 minutes, every `played_at` moves by the difference. A `played_at` still in the future
+  counts as now, so a wrong clock never makes a play the latest one for ever.
 
 Answer `200 {"accepted": 12, "duplicate": 3}`. The phone deletes the entries it sent only after this
 answer; on any error it keeps them and tries again later. `400` for a batch over 500 or bad JSON
