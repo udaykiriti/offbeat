@@ -20,6 +20,8 @@
 #include <QToolButton>
 #include <QTemporaryDir>
 #include <QTcpSocket>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QUrl>
 #include <QDateTime>
 #include <sys/socket.h>
@@ -34,6 +36,7 @@
 #include "app/announce.h"
 #include "app/app.h"
 #include "app/controller.h"
+#include "app/discord.h"
 #include "app/mpris.h"
 #include "app/party.h"
 #include "app/theme.h"
@@ -1309,6 +1312,88 @@ void test_groups() {
     assert(empty.albums.empty() && empty.artists.empty());
 }
 
+void test_discord(const std::shared_ptr<const Snapshot>& base) {
+    // Frames: little-endian opcode and length, then the JSON; half a frame waits for the rest.
+    QByteArray f = discord_frame(1, {{"cmd", "SET_ACTIVITY"}});
+    assert(f.size() == 8 + 22 && f.startsWith(QByteArray("\x01\0\0\0\x16\0\0\0", 8)));
+    QByteArray buf = f + discord_frame(3, {{"x", 2}}) + f.left(5);
+    quint32 op = 0;
+    QJsonObject body;
+    assert(discord_unframe(buf, op, body) && op == 1 && body["cmd"] == "SET_ACTIVITY");
+    assert(discord_unframe(buf, op, body) && op == 3 && body["x"] == 2);
+    assert(!discord_unframe(buf, op, body) && buf.size() == 5);
+
+    // Texts: 2 to 128 bytes, cut between characters.
+    assert(discord_text("Hello") == "Hello");
+    assert(discord_text("A").toUtf8().size() == 4 && discord_text("A").startsWith('A'));  // padded
+    assert(discord_text("é") == "é");                                                      // 2 bytes already
+    const QString emoji = QString("🎵").repeated(40), cjk = QString("音楽").repeated(30), mixed = QString("a") + QString("👩‍👩‍👧").repeated(10);
+    for (const QString& s : {emoji, cjk, mixed, QString("x").repeated(200)}) {
+        const QString cut = discord_text(s);
+        const QByteArray u = cut.toUtf8();
+        assert(u.size() <= 128 && u.size() >= 100 && cut.endsWith("…"));
+        assert(QString::fromUtf8(u) == cut && s.startsWith(cut.chopped(1)));  // valid UTF-8, a prefix of the whole
+    }
+    assert(discord_text(mixed).chopped(1).size() % 8 == 1);  // a family emoji (8 UTF-16 units) is kept whole or left out
+    assert(discord_text(QString("x").repeated(128)).size() == 128);
+
+    // End to end, against a fake Discord in a temporary XDG_RUNTIME_DIR.
+    QTemporaryDir run;
+    const QByteArray old_run = qgetenv("XDG_RUNTIME_DIR");
+    qputenv("XDG_RUNTIME_DIR", run.path().toUtf8());
+    auto s = std::make_shared<Snapshot>(*base);
+    s->tracks[0].album = "Album 1";
+    Rig r(s);
+    Discord d(r.c, "1234");
+    d.set_enabled(true);  // nobody listens yet: quiet
+    QLocalServer server;
+    assert(server.listen(run.path() + "/discord-ipc-0"));
+    assert((discord_sockets() == QStringList{run.path() + "/discord-ipc-0"}));
+    d.set_enabled(false);
+    d.set_enabled(true);  // tries again at once
+    wait_for([&] { return server.hasPendingConnections(); });
+    QLocalSocket* peer = server.nextPendingConnection();
+    QByteArray in;
+    const auto next = [&] {
+        wait_for([&] {
+            in += peer->readAll();
+            return discord_unframe(in, op, body);
+        });
+        return body;
+    };
+    body = next();
+    assert(op == 0 && body["v"] == 1 && body["client_id"] == "1234");
+    peer->write(discord_frame(1, {{"cmd", "DISPATCH"}, {"evt", "READY"}}));
+    body = next();  // nothing plays: an empty activity
+    assert(op == 1 && body["cmd"] == "SET_ACTIVITY" && body["args"].toObject()["pid"].toInteger() == QCoreApplication::applicationPid());
+    assert(!body["args"].toObject().contains("activity") && !body["nonce"].toString().isEmpty());
+    assert(d.ready());
+
+    r.c.play({1}, 0, false);
+    r.run(0.5);
+    body = next();
+    QJsonObject a = body["args"].toObject()["activity"].toObject();
+    assert(a["type"] == 2 && a["details"] == "Song 1" && a["state"] == "Artist 1 — Album 1");
+    const auto ts = a["timestamps"].toObject();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    assert(ts["end"].toInteger() - ts["start"].toInteger() == 4000 && std::abs(ts["start"].toInteger() - now) < 3000);
+
+    r.c.seek(3);
+    body = next();
+    a = body["args"].toObject()["activity"].toObject();
+    assert(std::abs(a["timestamps"].toObject()["start"].toInteger() - (now - 3000)) < 3000);
+
+    r.c.pause();
+    body = next();
+    assert(!body["args"].toObject().contains("activity"));  // cleared
+
+    // Discord quits: no error, no retry storm; off drops the connection.
+    peer->disconnectFromServer();
+    wait_for([&] { return !d.ready(); });
+    d.set_enabled(false);
+    qputenv("XDG_RUNTIME_DIR", old_run);
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
@@ -1334,6 +1419,7 @@ int main(int argc, char** argv) {
     test_phone_app(dir);
     test_without_ffmpeg(dir);
     test_announce();
+    test_discord(s);
     test_failures(s);  // last: it damages a file
     fs::remove_all(dir);
     std::puts("app ok");
