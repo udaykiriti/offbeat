@@ -83,6 +83,10 @@
     <string name="search_hint">Songs, artists, albums</string>
     <string name="search">Search</string>
     <string name="clear">Clear</string>
+    <string name="copy">Copy</string>
+    <string name="crash_last">Last crash</string>
+    <string name="crash_copied">Crash report copied</string>
+    <string name="crash_hint">offbeat closed by itself. This report stays on this phone. Copy it to send it to whoever helps you.</string>
     <string name="nothing_found">Nothing found. Try fewer words.</string>
     <string name="more">More</string>
     <string name="more_for">More for %1$s</string>

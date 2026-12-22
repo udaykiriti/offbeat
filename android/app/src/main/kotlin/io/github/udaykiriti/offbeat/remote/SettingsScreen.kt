@@ -38,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +86,7 @@ fun SettingsScreen(
 ) {
     val ctx = LocalContext.current
     val res = LocalResources.current
-    val prefs = remember { ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
+    val prefs = remember { ctx.applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     var askForget by remember { mutableStateOf(false) }
     var licences by remember { mutableStateOf(false) }
@@ -211,6 +212,23 @@ fun SettingsScreen(
 
             item { Section(Icons.Filled.Info, R.string.set_about) }
             item { Row2(stringResource(R.string.app_name), stringResource(R.string.version, version)) }
+            item {
+                var crash by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(Unit) { crash = io { CrashLog.file(ctx).takeIf { it.exists() }?.readText() }.getOrNull() }
+                crash?.let { text ->
+                    Row2(stringResource(R.string.crash_last), text.lineSequence().first()) {
+                        Row {
+                            TextButton({
+                                ctx.getSystemService(android.content.ClipboardManager::class.java)
+                                    .setPrimaryClip(android.content.ClipData.newPlainText("offbeat crash", text))
+                                snack(res.getString(R.string.crash_copied))
+                            }) { Text(stringResource(R.string.copy)) }
+                            TextButton({ scope.launch { io { CrashLog.file(ctx).delete() }; crash = null } }) { Text(stringResource(R.string.clear)) }
+                        }
+                    }
+                    Hint(R.string.crash_hint)
+                }
+            }
             item { Row2(stringResource(R.string.privacy), stringResource(R.string.privacy_text)) }
             item {
                 Row2(stringResource(R.string.licences), stringResource(R.string.licences_short)) {

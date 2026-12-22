@@ -80,6 +80,7 @@ import kotlinx.coroutines.launch
 class OffbeatApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             // Debug only: logs disk and network work on the main thread, and leaks, so they are found before a release.
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().detectNetwork()
