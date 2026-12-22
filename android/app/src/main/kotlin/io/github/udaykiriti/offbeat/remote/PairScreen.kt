@@ -31,12 +31,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -298,9 +300,19 @@ private fun FindStep(busy: Boolean, onManual: () -> Unit, onPick: (Found) -> Uni
     }
     LaunchedEffect(round) { waited = false; delay(8000); waited = true }
 
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-        Text(stringResource(R.string.finding), style = MaterialTheme.typography.titleMedium)
+    // The look of the app's empty states: an icon in a soft circle, then the words; a spinner while it looks.
+    val looking = !waited || found.isNotEmpty()
+    Row(Modifier.padding(vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        Surface(Modifier.size(56.dp), CircleShape, MaterialTheme.colorScheme.primaryContainer) {
+            Box(contentAlignment = Alignment.Center) {
+                if (looking) CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
+                else Icon(Ic.Computer, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Text(stringResource(R.string.finding), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.found_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
     for (f in found) {
         val usable = f.address != null && !busy
@@ -330,8 +342,7 @@ private fun FindStep(busy: Boolean, onManual: () -> Unit, onPick: (Found) -> Uni
         Modifier.padding(0.dp)) {
         Button({ round++ }) { Text(stringResource(R.string.look_again)) }
     }
-    Text(stringResource(R.string.found_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    TextButton(onManual) { Text(stringResource(R.string.enter_address)) }
+    OutlinedButton(onManual, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.enter_address)) }
 }
 
 @Composable
