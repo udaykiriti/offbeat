@@ -1,7 +1,9 @@
 # offbeat for Android
 
-A phone app for offbeat, in Jetpack Compose and Material 3: colours from the wallpaper on Android 12 and
-later, light and dark with the system, three tabs at the bottom (Remote, Sync, Player) that are always there.
+A phone app for offbeat, in Jetpack Compose and Material 3, with three tabs at the bottom (Remote, Sync, Player)
+that are always there and Settings behind the gear. Themes follow [../docs/themes.md](../docs/themes.md), as the
+desktop app does: Same as the phone, Light, Dark or AMOLED black, with offbeat's orange, Blue, Teal, Green, Amber,
+Rose, Cover colours (from the playing song's cover) or, on Android 12 and later, the wallpaper's.
 A remote control: see what offbeat plays on the computer, play, pause, skip,
 seek, change the volume, look at the queue and remove songs from it, and search the library to play or add
 songs, with a big cover and a queue whose songs can be moved, played next or removed. Wi-Fi sync (Sync tab): tick Liked songs and playlists and copy them into the phone's Music/ folder,
@@ -62,3 +64,10 @@ with the same size are skipped, a broken download goes on where it stopped, and 
 ever deleted. On Android 8 and 9 it asks for storage access, on 13 and later for notifications.
 
 The Player tab plays without pairing. It asks for access to music the first time, after a card says why.
+The queue and the place in the song are kept, so the app opens where it left off, even after a crash.
+
+The first start shows three short pages (Skip on each), then never again. Settings has Appearance; Sync (Wi-Fi
+only, lyrics on or off, reset what is ticked); Player (gapless, resume); the paired computer with Forget;
+Notifications; Storage (lyrics and index sizes, clear lyrics); and About with the version, privacy and the
+open-source licences. Every word the app shows is in `res/values/strings.xml`, ready for translation. Debug
+builds turn on strict mode, which logs disk or network work on the main thread.

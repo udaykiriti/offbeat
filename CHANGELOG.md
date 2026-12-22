@@ -184,3 +184,18 @@ F1 or Settings → Help lists every shortcut, and About shows the version and th
 includes. Spacing follows an 8 px grid. Tests: in `app` (palettes and contrast for every mode and accent,
 the cover colour of red, grey, black, white and nearly grey covers, settings kept and applied, icons
 following the theme, what an empty library page says).
+
+## Phone app: themes and polish
+The phone app, version 0.3.0, has the desktop's themes from `docs/themes.md`: Same as the phone, Light, Dark or
+AMOLED black, and the six accents, Cover colours or, on Android 12 and later, the wallpaper's. They apply at
+once, and the status bar follows. Cover colours take the cover's liveliest hue, keep 4.5:1 contrast and move
+there in 300 ms; a grey cover keeps offbeat's orange. The first start shows three short pages, once. A gear
+opens Settings: appearance, sync (Wi-Fi only, lyrics on or off), gapless, resume, the paired computer and
+Forget, notifications, storage with Clear lyrics, and about with the licences. The queue and the place in the
+song come back after a crash or a restart. Network trouble is said in plain words with Retry, a bar shows when
+the phone is off Wi-Fi, and a failed command is a snackbar. Lists have empty states, placeholders while they
+load and pull to refresh; the mini player grows into the full one, play and pause turn into each other, long
+press and toggles tick. Every word is in `strings.xml`; the seek bar, code boxes and toggles speak to TalkBack.
+History and queue files are written off the main thread, and debug builds run strict mode. Tests: `./gradlew
+testDebugUnitTest` (every role of the theme table, contrast for every accent and mode, the cover pick, settings
+and onboarding, the saved queue, network errors).
