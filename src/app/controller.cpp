@@ -14,13 +14,43 @@ float Controller::gain(const Features* f) {
     if (!f) return 1;
     constexpr float kTarget = -16, kMaxBoost = 12;  // boosting near-silence further only brings up noise
     const float wanted = std::pow(10.f, std::min(kTarget - f->loudness, kMaxBoost) / 20);
-    return f->peak > 0 ? std::min(wanted, 1 / f->peak) : wanted;
+    // A boost stops 1 dB below full scale (EBU R128's -1 dBTP): the sample peak misses peaks between samples.
+    return f->peak > 0 && wanted > 1 ? std::min(wanted, std::max(1.f, 1 / (f->peak * 1.122f))) : wanted;
 }
 
-PlayItem Controller::item(TrackId id) {
+float Controller::album_gain(const std::vector<std::pair<const Features*, double>>& songs) {
+    Features album;
+    double power = 0, seconds = 0;
+    for (const auto& [f, length] : songs) {
+        if (!f) continue;
+        const double d = std::max(length, 1.0);
+        power += d * std::pow(10.0, f->loudness / 10), seconds += d;
+        album.peak = std::max(album.peak, f->peak);
+    }
+    if (seconds <= 0) return 1;
+    album.loudness = static_cast<float>(10 * std::log10(power / seconds));  // the loudness of the album as one long song
+    return gain(&album);
+}
+
+namespace {
+std::string album_of(const Track* t) { return !t || t->album.empty() ? "" : t->album + '\n' + (t->album_artist.empty() ? t->artist : t->album_artist); }
+}  // namespace
+
+PlayItem Controller::item(std::size_t at) {
+    const TrackId id = queue_[at].track;
     const Features* f = catalog_.features(id);
     const Track* t = catalog_.find(id);
-    return {++token_, t ? t->path : "", even_ ? gain(f) : 1, f ? f->audible_from : 0, f ? f->audible_to : 0};
+    float g = even_ ? gain(f) : 1;
+    // An album in its order keeps its own quiet and loud songs (ReplayGain's album gain).
+    const std::string album = album_of(t);
+    const auto same = [&](std::size_t i) { return i < queue_.size() && album_of(catalog_.find(queue_[i].track)) == album; };
+    if (even_ && f && !shuffle_ && !album.empty() && (same(at - 1) || same(at + 1))) {
+        std::vector<std::pair<const Features*, double>> songs;
+        for (const Track& o : catalog_.now().tracks)
+            if (album_of(&o) == album) songs.emplace_back(catalog_.features(o.id), o.duration);
+        g = album_gain(songs);
+    }
+    return {++token_, t ? t->path : "", g, f ? f->audible_from : 0, f ? f->audible_to : 0};
 }
 
 double Controller::duration() const {
@@ -226,7 +256,7 @@ void Controller::prepare_next() {
     }
     const Entry& e = queue_[static_cast<std::size_t>(i)];
     if (next_.token && next_.uid == e.uid) return;
-    const PlayItem it = item(e.track);
+    const PlayItem it = item(static_cast<std::size_t>(i));
     next_.token = it.token;
     next_.uid = e.uid;
     player_.set_next(it);
@@ -250,7 +280,7 @@ void Controller::begin(std::uint64_t token) {
 void Controller::start(int i, PlayEnd old) {
     close(old);
     index_ = i;
-    const PlayItem it = item(queue_[static_cast<std::size_t>(i)].track);
+    const PlayItem it = item(static_cast<std::size_t>(i));
     player_.play(it);
     begin(it.token);
     changed();

@@ -70,6 +70,8 @@ public:
 
     // Brings a song to about -16 LUFS without clipping.
     static float gain(const Features* f);
+    // The same for an album as a whole, from each song's loudness and length in seconds.
+    static float album_gain(const std::vector<std::pair<const Features*, double>>& songs);
 
 signals:
     void song_changed();
@@ -101,7 +103,7 @@ private:
     void end_of_queue();
     void prepare_next();
     void changed();
-    PlayItem item(TrackId t);
+    PlayItem item(std::size_t at);  // for queue_[at]
     std::uint64_t seed() { return static_cast<std::uint64_t>(clock()) * 1000 + ++seeds_; }
 
     Player& player_;

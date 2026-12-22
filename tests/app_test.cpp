@@ -277,13 +277,20 @@ void test_gain() {
     assert(Controller::gain(nullptr) == 1 && near(Controller::gain(&f), 1, 0.001));
     f.loudness = -10;
     assert(near(Controller::gain(&f), 0.501, 0.001));
-    f.loudness = -22;  // wants 2, the peak allows 1.11
-    assert(near(Controller::gain(&f), 1 / 0.9, 0.001));
+    f.loudness = -22;  // wants 2, 1 dB below full scale allows none
+    assert(near(Controller::gain(&f), 1, 0.001));
+    f.peak = 0.5f;  // allows 1.78
+    assert(near(Controller::gain(&f), 1 / (0.5 * 1.122), 0.001));
     f.peak = 0.1f;
     assert(near(Controller::gain(&f), 1.995, 0.001));
     f.loudness = -70;  // silence: not more than 12 dB
     f.peak = 0;
     assert(near(Controller::gain(&f), 3.981, 0.001));
+    // An album: one loud and one quiet song of the same length are about as loud as the loud one less 2.6 dB.
+    Features loud, quiet;
+    loud.loudness = -10, loud.peak = 0.9f, quiet.loudness = -20, quiet.peak = 0.3f;
+    assert(near(Controller::album_gain({{&loud, 200}, {&quiet, 200}, {nullptr, 100}}), std::pow(10, (-16 + 12.596) / 20), 0.001));
+    assert(Controller::album_gain({}) == 1 && near(Controller::album_gain({{&quiet, 1}}), Controller::gain(&quiet), 0.001));
 }
 
 void test_models(const std::shared_ptr<const Snapshot>& s) {
