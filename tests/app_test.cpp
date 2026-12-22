@@ -5,6 +5,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QCryptographicHash>
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusArgument>
+#include <QThread>
+#include <QNetworkInterface>
+#include <QTcpServer>
 #include <QImage>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -19,6 +26,7 @@
 #include <random>
 #include <fstream>
 
+#include "app/announce.h"
 #include "app/app.h"
 #include "app/controller.h"
 #include "app/mpris.h"
@@ -924,6 +932,45 @@ void test_phone_app(const fs::path& dir) {
 
 }  // namespace
 
+// The DNS-SD parts. The live publish shows offbeat on the real network, so only with OFFBEAT_LIVE_AVAHI=1.
+void test_announce() {
+    assert(announce_txt(true, false) == QByteArrayList({"api=1", "app=offbeat", "version=" OFFBEAT_VERSION, "party=1"}));
+    assert(announce_txt(false, true).last() == "phone=1" && announce_txt(false, false).size() == 3);
+    assert(announce_name("box", 1) == "offbeat on box" && announce_name("box", 2) == "offbeat on box (2)");
+    assert(firewall_commands("Home \"5G\"", 8642) == "sudo nmcli connection modify \"Home \\\"5G\\\"\" connection.zone home\n"
+                                                    "sudo firewall-cmd --permanent --zone=home --add-port=8642/tcp\nsudo firewall-cmd --reload\n");
+    assert(firewall_commands("", 9000).contains("<your Wi-Fi>") && firewall_commands("", 9000).contains("9000/tcp"));
+    QTcpServer loop;
+    assert(loop.listen(QHostAddress::LocalHost));
+    Announce a;
+    a.publish({&loop}, true, true);
+    assert(a.group().isEmpty());  // never on loopback
+    if (qgetenv("OFFBEAT_LIVE_AVAHI") != "1") return void(std::puts("announce: live publish skipped (OFFBEAT_LIVE_AVAHI=1 runs it)"));
+    QTcpServer lan;
+    for (const QHostAddress& ip : QNetworkInterface::allAddresses())
+        if (Party::is_private(ip) && lan.listen(ip)) break;
+    if (!lan.isListening()) return void(std::puts("announce: no private address, live publish skipped"));
+    const auto* bus = QDBusConnection::systemBus().interface();
+    if (!bus || !bus->isServiceRegistered("org.freedesktop.Avahi")) return void(std::puts("announce: no Avahi, live publish skipped"));
+    a.publish({&lan}, false, true);
+    assert(!a.group().isEmpty());
+    auto get = QDBusMessage::createMethodCall("org.freedesktop.Avahi", a.group(), "org.freedesktop.Avahi.EntryGroup", "GetState");
+    int state = 0;
+    for (int i = 0; i < 40 && (state = QDBusConnection::systemBus().call(get).arguments().value(0).toInt()) == 1; ++i) QThread::msleep(100);
+    std::printf("announce: \"%s\" on port %d, Avahi state %d (2: established)\n", qPrintable(a.name()), lan.serverPort(), state);
+    assert(state == 2);
+    // Resolving goes out and back over multicast, so a firewall that drops mDNS (firewalld's public zone) makes it time out.
+    auto m = QDBusMessage::createMethodCall("org.freedesktop.Avahi", "/", "org.freedesktop.Avahi.Server", "ResolveService");
+    m.setArguments({-1, 0, a.name(), "_offbeat._tcp", "local", 0, 0u});
+    const QDBusMessage r = QDBusConnection::systemBus().call(m, QDBus::Block, 2000);
+    std::printf("announce: resolved %s\n", qPrintable(r.type() == QDBusMessage::ReplyMessage
+        ? QString("%1:%2, %3 TXT").arg(r.arguments()[7].toString(), r.arguments()[8].toString()).arg(qdbus_cast<QByteArrayList>(r.arguments()[9]).size())
+        : "nothing: " + r.errorName()));
+    std::fflush(stdout);
+    a.stop();
+    assert(a.group().isEmpty());
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
@@ -946,6 +993,7 @@ int main(int argc, char** argv) {
     test_party(s);
     test_phone_app(dir);
     test_without_ffmpeg(dir);
+    test_announce();
     test_failures(s);  // last: it damages a file
     fs::remove_all(dir);
     std::puts("app ok");

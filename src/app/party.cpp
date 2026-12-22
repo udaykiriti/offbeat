@@ -184,10 +184,13 @@ bool Party::serve(bool& on, const QHostAddress* only, int prefix, quint16 port) 
         if (only) listen(*only, prefix, port);
         else listen_all();
     }
-    return on = running();
+    on = running();
+    announce_.publish(servers_, party_, phones_);
+    return on;
 }
 
 void Party::close_if_unused() {
+    announce_.publish(servers_, party_, phones_);  // what is on changed, or gone
     if (party_ || phones_) return;
     for (QTcpServer* s : servers_) delete s;  // and its connections with it
     servers_.clear();

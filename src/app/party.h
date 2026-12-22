@@ -13,6 +13,7 @@
 #include <optional>
 #include <vector>
 
+#include "app/announce.h"
 #include "app/controller.h"
 #include "app/phone.h"
 #include "library/library.h"
@@ -108,6 +109,7 @@ private:
     QHash<QHostAddress, Tries> tries_;
     QHash<QHostAddress, std::deque<std::int64_t>> adds_;  // times of the last ones
     int connections_ = 0;
+    Announce announce_;  // _offbeat._tcp on the Wi-Fi while the server runs
 };
 
 }  // namespace offbeat

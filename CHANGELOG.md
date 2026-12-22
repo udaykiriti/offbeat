@@ -122,3 +122,12 @@ The Remote tab has Shuffle and Repeat buttons that show and set offbeat's, as th
 reached the phone forgets it anyway and says to remove it in Settings. Tests: in `app` (shuffle and repeat
 change the player and `rev`, bad values 400, unpair removes the phone and ends its token, a guest cookie
 cannot unpair) and `./gradlew testDebugUnitTest` (shuffle, repeat and unpair bodies).
+
+## Found on the Wi-Fi
+While party mode or the phone app is on, offbeat announces itself on the home Wi-Fi as `_offbeat._tcp` through
+Avahi, so the phone app can list it instead of asking for an address. Only on the Wi-Fi or cable it listens on,
+never a VPN or Docker; the name is "offbeat on <host name>", "(2)" after a clash, and the TXT says only the API,
+version and what is on. It is removed when the server stops. Without Avahi, offbeat says so once and typing the
+address still works. When firewalld runs, Settings has "Show how": the commands that put only the home Wi-Fi into
+the home zone and open the port there, with a Copy button. offbeat never runs them. Tests: in `app` (TXT, names,
+firewall commands, never on loopback, and publish, resolve and free when Avahi is there).

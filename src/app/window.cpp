@@ -3,7 +3,11 @@
 #include <QApplication>
 #include <QBoxLayout>
 #include <QBuffer>
+#include <QClipboard>
 #include <QCloseEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFontDatabase>
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
@@ -13,6 +17,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPainter>
 #include <QScrollArea>
 #include <QShortcut>
@@ -23,6 +28,7 @@
 #include <filesystem>
 #include <map>
 
+#include "app/announce.h"
 #include "app/mpris.h"
 #include "library/tags.h"
 
@@ -725,6 +731,35 @@ QWidget* Window::make_settings() {
         use_phones(on);
         guarded([&] { lib_.set_setting("phone_app", on ? "1" : "0"); });  // what the user wants, also while there is no network
     });
+    if (firewall_running()) {  // firewalld's public zone, the default for a new Wi-Fi, blocks both the port and mDNS
+        auto* wall_row = new QHBoxLayout;
+        wall_row->addWidget(label(tr("Phone can't find this computer? Your firewall may block it:"), "dim"));
+        auto* how = button(tr("Show how"), "secondary");
+        wall_row->addWidget(how);
+        wall_row->addStretch();
+        v->addSpacing(12);
+        v->addLayout(wall_row);
+        connect(how, &QPushButton::clicked, this, [this] {
+            QDialog d(this);
+            d.setWindowTitle(tr("Let phones find this computer"));
+            auto* l = new QVBoxLayout(&d);
+            auto* why = label(tr("Run these in a terminal. They put only your home Wi-Fi in the \"home\" zone and open offbeat's port there; "
+                                 "\"public\" stays closed, for networks you don't trust, such as a café's."), "");
+            why->setWordWrap(true);
+            l->addWidget(why);
+            auto* text = new QPlainTextEdit(firewall_commands(home_connection(), QUrl(party_.address()).port(8642)));
+            text->setReadOnly(true);
+            text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+            l->addWidget(text);
+            auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+            auto* copy = buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
+            connect(copy, &QPushButton::clicked, &d, [text] { QApplication::clipboard()->setText(text->toPlainText()); });
+            connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+            l->addWidget(buttons);
+            d.resize(620, 260);
+            d.exec();
+        });
+    }
     v->addStretch();
     return page;
 }

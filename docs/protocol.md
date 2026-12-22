@@ -64,6 +64,16 @@ the same shape as party search.
 - `/api/sync/*`: Wi-Fi sync of songs and playlists to the phone (feature 12), in `protocol-sync.md`.
 - `/api/history`, `/api/likes`: plays and likes from the phone's own player (feature 13), in `protocol-history.md`.
 
+## Finding offbeat
+
+While party mode or the phone app is on, offbeat publishes a DNS-SD service `_offbeat._tcp` through Avahi,
+IPv4 only, on the Wi-Fi or cable it listens on (never a VPN or Docker), named "offbeat on <host name>", with
+" (2)", " (3)"... after a name clash. The port is the server's, usually 8642. TXT keys: `api=1`, `app=offbeat`,
+`version=<offbeat's version>`, and `party=1` and `phone=1` for what is on; nothing about the user or the library.
+The app must still check that the resolved address is private, as for a typed one. Without Avahi nothing is
+published and typing the address still works. With firewalld, the Wi-Fi's zone must let mDNS and the port in;
+Settings shows the commands when firewalld runs.
+
 ## Errors
 
 `{"error":"<short text>"}` with 400 (bad request), 401 (no or unknown token: pair again), 404 (no such
