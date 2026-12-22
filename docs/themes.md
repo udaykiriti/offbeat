@@ -38,7 +38,8 @@ cover if it has none):
 3. Sort the rest into 12 hue bins, each pixel weighted by saturation × value. Take the heaviest bin's
    weighted average colour.
 4. Raise its HSL saturation to at least 0.45, then change only its lightness in steps of 0.02 (lighter on
-   a dark background, darker on a light one) until it has 4.5:1 against the background.
+   a dark background, darker on a light one) until it has 4.5:1 against the background, surface and
+   surface-variant tinted with its hue.
 5. Move from the old accent to the new one in 300 ms (ease in and out), never at once.
 
 ## Roles

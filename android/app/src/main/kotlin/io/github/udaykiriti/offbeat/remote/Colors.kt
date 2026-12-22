@@ -106,8 +106,7 @@ fun palette(accent: Accent, mode: ThemeMode) = palette(if (mode == ThemeMode.LIG
 /**
  * docs/themes.md "Cover colours", steps 1 to 4, for the 24 × 24 [pixels] (ARGB) of a cover. Null when fewer
  * than 5 % of the pixels have colour: then the accent is offbeat's. The result has 4.5:1 or more against the
- * background, surface and surface-variant of [mode]. (The spec names only the background; surface-variant
- * is the hardest of the three in dark mode, and the contrast rule asks for all three.)
+ * background, surface and surface-variant of [mode].
  */
 fun coverAccent(pixels: IntArray, mode: ThemeMode): Int? {
     val weight = DoubleArray(12); val r = DoubleArray(12); val g = DoubleArray(12); val b = DoubleArray(12)

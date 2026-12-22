@@ -28,13 +28,20 @@ QColor mix(const QColor& a, const QColor& b, double t) {
     return QColor(at(a.red(), b.red()), at(a.green(), b.green()), at(a.blue(), b.blue()));
 }
 
-// Lighter on a dark background, darker on a light one, until text in this colour is readable there.
+// Lighter on a dark background, darker on a light one, until text in this colour is readable there and on the
+// surface and surface-variant tinted with its hue (dark's are the lightest of dark and black).
 QColor readable(QColor c, const QColor& background) {
     const bool dark = luminance(background) < 0.2;
     float h, s, l;
     c.getHslF(&h, &s, &l);
     s = std::max(s, 0.45f);  // a dull cover colour still makes a clear accent
-    for (int i = 0; i < 60 && contrast(c = QColor::fromHslF(h, s, l), background) < 4.5; ++i) l = std::clamp(l + (dark ? 0.02f : -0.02f), 0.f, 1.f);
+    const Roles& r = dark ? kDark : kLight;
+    const auto low = [&] {
+        for (const Tone t : {r.background, r.surface, r.surface_variant})
+            if (contrast(c, QColor::fromHslF(std::max(0.f, h), static_cast<float>(t.s), static_cast<float>(t.l))) < 4.5) return true;
+        return contrast(c, background) < 4.5;
+    };
+    for (int i = 0; i < 60 && (c = QColor::fromHslF(h, s, l), low()); ++i) l = std::clamp(l + (dark ? 0.02f : -0.02f), 0.f, 1.f);
     return c;
 }
 

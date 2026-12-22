@@ -432,6 +432,16 @@ void test_theme(const fs::path& dir) {
         assert(cover_accent(filled(Qt::white), back, fallback) == fallback);
         assert(cover_accent(QImage(), back, fallback) == fallback);
     }
+    // any cover colour, the way Theme picks it: the whole contrast rule holds for the palette it makes
+    for (const Mode m : {Mode::dark, Mode::light, Mode::black})
+        for (int h = 0; h < 360; h += 10)
+            for (const float s : {0.35f, 0.7f, 1.f})
+                for (const float v : {0.3f, 0.6f, 1.f}) {
+                    const QColor offbeat = accent_for("offbeat", m);
+                    const Palette p = make_palette(m, cover_accent(filled(QColor::fromHsvF(h / 360.f, s, v)), make_palette(m, offbeat).background, offbeat));
+                    for (const QColor& back : {p.background, p.surface, p.surface_variant}) assert(contrast(p.accent, back) >= 4.5);
+                    assert(contrast(p.on_accent, p.accent) >= 4.5);
+                }
     QImage most = filled(QColor(90, 90, 90));  // grey with a blue half and a green corner: blue wins
     for (int y = 0; y < 64; ++y)
         for (int x = 0; x < 64; ++x)
