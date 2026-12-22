@@ -38,19 +38,24 @@ sound like, and from what you play, finish and skip. No account, no streaming, n
 
 Your music files are only ever read, never changed.
 
-| Library | Queue |
+| Library | Playlist with its own image |
 |---|---|
-| ![Album covers in the library](docs/library.png) | ![The songs that play next](docs/queue.png) |
+| ![Album covers in the library](docs/library.png) | ![A playlist with its own image](docs/playlist.png) |
+| **Queue** | **Lyrics that follow the song** |
+| ![The songs that play next](docs/queue.png) | ![Lyrics that follow the song](docs/lyrics.png) |
+| **Light mode** | **Appearance: mode and accent** |
+| ![Home in light mode](docs/light.png) | ![Settings, Appearance](docs/appearance.png) |
+| **Equaliser** | **Duplicate finder** |
+| ![The equaliser](docs/equaliser.png) | ![Copies of the same song side by side](docs/duplicates.png) |
+| **Pairing the phone app** | **Party mode** |
+| ![Settings, Phone app, with a pairing code](docs/phone-app.png) | ![Settings, Party mode on](docs/party.png) |
 
-![Lyrics that follow the song](docs/lyrics.png)
+The songs, artists, lyrics, addresses and codes in the pictures are made up. `tools/screenshots.sh` makes them
+again.
 
-| Playlist with its own image | Equaliser |
-|---|---|
-| ![A playlist with its own image](docs/playlist.png) | ![The equaliser](docs/equaliser.png) |
+## On your phone
 
-![Copies of the same song side by side](docs/duplicates.png)
-
-The songs, artists and lyrics in the pictures are made up.
+The phone app remote-controls offbeat, copies songs over Wi-Fi and plays them on the go. See [android/README.md](android/README.md).
 
 ## Formats
 
