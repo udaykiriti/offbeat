@@ -11,6 +11,8 @@
 #include <QScrollArea>
 #include <QUrl>
 #include <algorithm>
+#include <thread>
+#include <vector>
 #include <filesystem>
 #include <map>
 #include <numeric>
@@ -171,7 +173,10 @@ void DuplicatesPage::run() {
             }
         };
         {
-            std::jthread second(listen);
+            // Decoding is most of the time and each song is separate: half the machine's threads, 2 to 4.
+            const unsigned threads = std::clamp(std::thread::hardware_concurrency() / 2, 2U, 4U);
+            std::vector<std::jthread> more;
+            for (unsigned k = 1; k < threads; ++k) more.emplace_back(listen);
             listen();
         }
         if (broken) throw std::runtime_error(why);
