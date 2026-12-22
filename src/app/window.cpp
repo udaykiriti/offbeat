@@ -710,7 +710,6 @@ QWidget* Window::make_settings() {
     v->addWidget(phones_about);
     auto* paired = new QListWidget;
     paired->setAccessibleName(tr("Paired phones"));
-    paired->setFixedHeight(90);
     v->addWidget(paired);
     auto* phone_row = new QHBoxLayout;
     phone_row->setSpacing(8);
@@ -720,7 +719,7 @@ QWidget* Window::make_settings() {
     phone_row->addWidget(unpair);
     phone_row->addStretch();
     v->addLayout(phone_row);
-    const auto show_paired = [this, paired] {
+    const auto show_paired = [this, paired, unpair] {
         paired->clear();
         guarded([&] {
             for (const Device& d : lib_.devices()) {
@@ -729,6 +728,10 @@ QWidget* Window::make_settings() {
                 item->setData(Qt::UserRole, QByteArray::fromStdString(d.token_hash));
             }
         });
+        // As tall as its rows, so no empty box sits under one or two phones.
+        paired->setVisible(paired->count() > 0);
+        paired->setFixedHeight(paired->count() * paired->sizeHintForRow(0) + 2 * paired->frameWidth());
+        unpair->setEnabled(paired->count() > 0);
     };
     show_paired();
     connect(&party_, &Party::phones_changed, this, [show_paired, phones_about, phones_hint] {
