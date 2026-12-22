@@ -184,6 +184,8 @@ F1 or Settings → Help lists every shortcut, and About shows the version and th
 includes. Spacing follows an 8 px grid. Tests: in `app` (palettes and contrast for every mode and accent,
 the cover colour of red, grey, black, white and nearly grey covers, settings kept and applied, icons
 following the theme, what an empty library page says).
+`tools/screenshots.sh` makes the README pictures again from a made-up library, offscreen and without sound,
+with /home hidden so that nothing of yours is read.
 
 ## Phone app: themes and polish
 The phone app, version 0.3.0, has the desktop's themes from `docs/themes.md`: Same as the phone, Light, Dark or

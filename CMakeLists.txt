@@ -70,3 +70,7 @@ foreach(part decode lyrics library analysis recommend player app)  # tests/<part
     set_tests_properties(${part} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
   endif()
 endforeach()
+
+# The README screenshots: tools/screenshots.sh. Not installed.
+add_executable(screenshots EXCLUDE_FROM_ALL tools/screenshots.cpp)
+target_link_libraries(screenshots PRIVATE offbeat_app)
