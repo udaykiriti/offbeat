@@ -49,6 +49,9 @@ class PlayQueue<T>(private val random: Random = Random.Default) {
 
     fun next(user: Boolean = false): T? = peekNext(user)?.let { pos = it; current }
 
+    /** Previous starts the song again past 3 s, or on the first song with nowhere to go back to, like offbeat on the computer. */
+    fun restartsOnPrevious(positionMs: Long): Boolean = positionMs > 3000 || (pos == 0 && repeat == Repeat.OFF)
+
     fun previous(): T? {
         if (pos < 0) return null
         pos = if (pos > 0) pos - 1 else if (repeat != Repeat.OFF) order.size - 1 else 0

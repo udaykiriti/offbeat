@@ -230,4 +230,15 @@ class PlayerLogicTest {
         assertNull(q.jump(0))
         assertEquals("d", q.current)
     }
+
+    @Test fun previousRestartsPastThreeSecondsOrOnTheFirstSong() {
+        val q = PlayQueue<String>().apply { set(listOf("a", "b", "c"), 1) }
+        assertEquals(true, q.restartsOnPrevious(3001))
+        assertEquals(false, q.restartsOnPrevious(3000))
+        q.previous()
+        assertEquals("a", q.current)
+        assertEquals(true, q.restartsOnPrevious(0))
+        q.repeat = PlayQueue.Repeat.ALL
+        assertEquals(false, q.restartsOnPrevious(0))
+    }
 }

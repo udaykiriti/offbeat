@@ -185,6 +185,7 @@ class PlayerService : Service() {
 
     fun skip(forward: Boolean) {
         if (queue.current == null) return
+        if (!forward && cur != null && queue.restartsOnPrevious(positionMs)) return seek(0)
         close("skipped")
         chosen = true
         if ((if (forward) queue.next(user = true) else queue.previous()) == null) return stopAll()
