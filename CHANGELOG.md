@@ -350,3 +350,8 @@ waiting at its start: it is not started or faded in, also with crossfade on. Pau
 timer; choosing Off does, and so does another choice. The timer is not kept across restarts, and it is not on MPRIS.
 Tests: in `app` (the countdown, each fade step, the pause and the volume coming back, Off in the middle of the fade,
 the end of a song with crossfade on, the last song in the queue, and the menu in the window), on a clock set by hand.
+
+## Phone app: sleep timer and widget
+
+- Sleep timer: the moon on Now playing opens a sheet with Off, 15, 30, 45 or 60 minutes, 2 hours, or End of this song. The time left shows beside the moon and in the notification. A timed stop fades out over its last 10 seconds, pauses, and puts the volume back for the next Play. End of this song pauses when the song ends, with the next one loaded but not started, gapless or not.
+- Home-screen widget, 4 × 1 and resizable: the cover, title and artist, previous, play or pause, and next, in the dark colours; a tap elsewhere opens the app. With nothing playing it says offbeat, and Play picks up the saved queue where it was left. It is redrawn only when the song, play or pause, or the cover changes.
