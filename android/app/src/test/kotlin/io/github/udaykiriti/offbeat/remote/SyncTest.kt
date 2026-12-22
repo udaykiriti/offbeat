@@ -24,6 +24,9 @@ class SyncTest {
     private val ranges = mutableListOf<String>() // Range header of each file request, "-" for none
     private var drops = 0 // how many answers still break off half way
     private var etag = "\"300000-1700000000\""
+    private var digest: String? = sha256Field(java.security.MessageDigest.getInstance("SHA-256").digest(song))
+    private var damaged = 0 // how many answers still carry one wrong byte
+    private var catalogs = 0 // whole catalogs sent
 
     private val catalog = """{
         "playlists":[{"name":"Road: trip","ids":[1,2,99]},{"name":"Road? trip","ids":[2]}],
@@ -47,8 +50,14 @@ class SyncTest {
             val ifRange = ex.requestHeaders.getFirst("If-Range")
             val from = if (range != null && (ifRange == null || ifRange == etag)) range.removePrefix("bytes=").removeSuffix("-").toInt() else 0
             if (from > 0) ex.responseHeaders.add("Content-Range", "bytes $from-${song.size - 1}/${song.size}")
+            digest?.let { ex.responseHeaders.add("Repr-Digest", it) }
             ex.sendResponseHeaders(if (from > 0) 206 else 200, (song.size - from).toLong())
             val out = ex.responseBody
+            if (damaged > 0) {
+                damaged--
+                out.write(song.copyOfRange(from, song.size).also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() })
+                return@createContext out.close()
+            }
             if (drops > 0) {
                 drops--
                 out.write(song, from, 50_000)
@@ -76,6 +85,9 @@ class SyncTest {
             ex.responseBody.use { it.write(b) }
         }
         server.createContext("/api/sync/catalog") { ex ->
+            ex.responseHeaders.add("ETag", "\"c1\"")
+            if (ex.requestHeaders.getFirst("If-None-Match") == "\"c1\"") return@createContext ex.sendResponseHeaders(304, -1).also { ex.close() }
+            catalogs++
             val b = catalog.toByteArray()
             ex.sendResponseHeaders(200, b.size.toLong())
             ex.responseBody.use { it.write(b) }
@@ -153,7 +165,7 @@ class SyncTest {
         drops = 2
         val f = File(dir, a.path)
         var last = 0L
-        download(client(), a, FileSink(f), { false }, { last = it }, pauseMs = 0)
+        download(client(), a, FileSink(f), { false }, { last = it }, backoff = { 0 })
         assertArrayEquals(song, f.readBytes())
         assertEquals(listOf("-", "bytes=50000-", "bytes=100000-"), ranges)
         assertEquals(300000L, last)
@@ -180,21 +192,24 @@ class SyncTest {
     }
 
     @Test
-    fun dropsThePartialWhenTheConnectionKeepsBreaking() {
-        drops = 3
+    fun keepsThePartWhenTheConnectionKeepsBreaking() {
+        drops = 5
         val f = File(dir, a.path)
         try {
-            download(client(), a, FileSink(f), { false }, pauseMs = 0)
+            download(client(), a, FileSink(f), { false }, backoff = { 0 })
             fail()
         } catch (e: IOException) {
         }
-        assertEquals(3, ranges.size)
-        assertFalse(f.exists())
-        assertFalse(File(f.path + ".part").exists())
+        assertEquals(listOf("-", "bytes=50000-", "bytes=100000-", "bytes=150000-", "bytes=200000-"), ranges)
+        assertFalse(f.exists())  // never a short song
+        assertEquals(250_000L, File(f.path + ".part").length())
+        download(client(), a, FileSink(f), { false })  // the next run (Wi-Fi back) goes on from there
+        assertArrayEquals(song, f.readBytes())
+        assertEquals("bytes=250000-", ranges.last())
     }
 
     @Test
-    fun dropsThePartialOnCancel() {
+    fun keepsThePartOnCancel() {
         val f = File(dir, a.path)
         var calls = 0
         try {
@@ -203,14 +218,77 @@ class SyncTest {
         } catch (e: CancellationException) {
         }
         assertFalse(f.exists())
-        assertFalse(File(f.path + ".part").exists())
+        assertTrue(File(f.path + ".part").length() in 1 until song.size)
+    }
+
+    @Test
+    fun aPartOfAnotherVersionStartsOver() {
+        val f = File(dir, a.path)
+        f.parentFile!!.mkdirs()
+        File(f.path + ".part").writeBytes(song.copyOf(1234))
+        download(client(), a, FileSink(f), { false }, partEtag = "300000-1600000000")  // written for the song before an edit
+        assertArrayEquals(song, f.readBytes())
+        assertEquals(listOf("-"), ranges)
+    }
+
+    @Test
+    fun checksTheHashAndNeverPublishesWrongBytes() {
+        damaged = 1  // one wrong byte: the song comes again, whole
+        val f = File(dir, a.path)
+        download(client(), a, FileSink(f), { false }, backoff = { 0 })
+        assertArrayEquals(song, f.readBytes())
+        assertEquals(listOf("-", "-"), ranges)
+        f.delete()
+        damaged = 9
+        try {
+            download(client(), a, FileSink(f), { false }, tries = 3, backoff = { 0 })
+            fail()
+        } catch (e: IOException) {
+        }
+        assertFalse(f.exists())
+        // A resumed song is checked whole, the part from before included.
+        damaged = 0
+        File(f.path + ".part").writeBytes(song.copyOf(1234).also { it[7] = 99 })
+        try {
+            download(client(), a, FileSink(f), { false }, tries = 1)
+            fail()
+        } catch (e: IOException) {
+        }
+        assertFalse(f.exists())
+        download(client(), a, FileSink(f), { false })
+        assertArrayEquals(song, f.readBytes())
+        digest = null  // an older offbeat sends none: size only
+        f.delete()
+        download(client(), a, FileSink(f), { false })
+        assertArrayEquals(song, f.readBytes())
+    }
+
+    @Test
+    fun backoffHasFullJitterAndACap() {
+        val r = kotlin.random.Random(1)
+        for (attempt in 1..20) assertTrue(backoffMs(attempt, r) in 0..minOf(30_000L, 1000L shl attempt))
+        assertTrue((1..200).map { backoffMs(8, r) }.toSet().size > 150)  // spread out, not in step
+        assertTrue((1..200).all { backoffMs(30, r) <= 30_000 })
+    }
+
+    @Test
+    fun anUnchangedCatalogIsNotSentAgain() {
+        val kept = File(dir, "catalog.json")
+        val first = client().syncCatalog(kept)
+        assertEquals(first, client().syncCatalog(kept))
+        assertEquals(1, catalogs)
+        assertEquals("\"c1\"", File(dir, "catalog.json.etag").readText())
+        client().syncCatalog()
+        assertEquals(2, catalogs)
     }
 
     @Test
     fun noRetryForAnUnknownSong() {
         val f = File(dir, a.path)
+        f.parentFile!!.mkdirs()
+        File(f.path + ".part").writeBytes(song.copyOf(10))
         try {
-            download(client(), a.copy(id = 99), FileSink(f), { false }, pauseMs = 0)
+            download(client(), a.copy(id = 99), FileSink(f), { false }, backoff = { 0 })
             fail()
         } catch (e: ApiException) {
             assertEquals(404, e.status)

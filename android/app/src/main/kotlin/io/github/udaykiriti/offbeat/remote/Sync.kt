@@ -5,8 +5,12 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.concurrent.CancellationException
+import kotlin.random.Random
 
 // Feature 12, Wi-Fi sync: the parts that need no Android, so JVM tests reach them.
 // The layout under Music/ is the one USB sync (src/app/phone.cpp) writes, byte for byte.
@@ -38,7 +42,7 @@ fun parseCatalog(o: JSONObject): Catalog {
         val path = s.getString("path")
         // offbeat makes paths safe; still never let one climb out of Music/ or be absolute.
         val parts = path.split('/')
-        if (path.startsWith("/") || '\\' in path || parts.any { it.isEmpty() || it == "." || it == ".." })
+        if (path.startsWith("/") || '\\' in path || path.any { it.code < 32 } || parts.any { it.isEmpty() || it == "." || it == ".." })
             throw IOException("bad song path from offbeat: $path")
         val id = s.getLong("id")
         songs[id] = SyncSong(id, path, s.getLong("size"), s.optLong("mtime"), s.optLong("duration"),
@@ -105,6 +109,8 @@ fun planSync(catalog: Catalog, chosen: Collection<String>, isThere: (SyncSong) -
 interface Sink {
     /** Bytes already there from an earlier try, to resume after. */
     val written: Long
+    /** What was written so far, to check it with the rest. */
+    fun read(): InputStream
     fun open(append: Boolean): OutputStream
     /** Makes the whole file visible under its real name. */
     fun publish()
@@ -116,6 +122,7 @@ interface Sink {
 class FileSink(private val target: File) : Sink {
     private val part = File(target.path + ".part")
     override val written get() = part.length()
+    override fun read(): InputStream = part.inputStream()
     override fun open(append: Boolean): OutputStream {
         target.parentFile?.mkdirs()
         return FileOutputStream(part, append)
@@ -126,51 +133,70 @@ class FileSink(private val target: File) : Sink {
     override fun discard() { part.delete() }
 }
 
+/** Full jitter: a random wait up to 1 s, 2 s, 4 s... at most 30 s, so phones that lost offbeat together don't come back together. */
+fun backoffMs(attempt: Int, random: Random = Random.Default): Long = random.nextLong(minOf(30_000L, 1000L shl minOf(attempt, 5)) + 1)
+
+/** "sha-256=:<base64>:", as offbeat's Repr-Digest header writes it. */
+fun sha256Field(digest: ByteArray) = "sha-256=:" + Base64.getEncoder().encodeToString(digest) + ":"
+
 /**
- * Downloads [song] into [sink], resuming with Range after a broken connection, up to [tries] times.
- * Publishes only when the byte count is the song's size; otherwise, and on cancel, discards it.
+ * Downloads [song] into [sink], resuming with Range after a broken connection, up to [tries] times with [backoff] in
+ * between. Publishes only the whole song: its size, and its SHA-256 when offbeat sends one (Repr-Digest).
+ * A part left by an earlier run is resumed when it was for this version of the song ([partEtag]), else written anew.
+ * On cancel, off Wi-Fi or a connection that keeps breaking the part stays, to go on from next time; a song offbeat
+ * no longer has (404) loses it. Wrong bytes are never published: the song starts over.
  */
 fun download(client: Client, song: SyncSong, sink: Sink, cancelled: () -> Boolean,
-             progress: (Long) -> Unit = {}, tries: Int = 3, pauseMs: Long = 2000) {
-    var have = sink.written.takeIf { it < song.size } ?: 0L
+             progress: (Long) -> Unit = {}, tries: Int = 5, partEtag: String? = song.etag, backoff: (Int) -> Long = ::backoffMs) {
+    var have = sink.written.takeIf { it < song.size && partEtag == song.etag } ?: 0L
     var last: Exception? = null
-    var done = false
-    try {
-        for (attempt in 1..tries) {
-            if (attempt > 1) Thread.sleep(pauseMs)
-            if (cancelled()) throw CancellationException()
-            try {
-                client.songBytes(song.id, have, song.etag) { resumed, input ->
-                    if (!resumed) have = 0
-                    sink.open(append = have > 0).use { out ->
-                        val buf = ByteArray(64 shl 10)
-                        while (true) {
-                            if (cancelled()) throw CancellationException()
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            if (have + n > song.size) throw IOException("more bytes than the song has")
-                            out.write(buf, 0, n)
-                            have += n
-                            progress(have)
-                        }
+    for (attempt in 1..tries) {
+        if (attempt > 1) Thread.sleep(backoff(attempt - 1))
+        if (cancelled()) throw CancellationException()
+        try {
+            var digest: String? = null
+            val sha = MessageDigest.getInstance("SHA-256")
+            client.songBytes(song.id, have, song.etag) { resumed, d, input ->
+                digest = d
+                if (!resumed) have = 0
+                val buf = ByteArray(64 shl 10)
+                if (have > 0) sink.read().use { old ->  // the part from before counts for the hash too
+                    var left = have
+                    while (left > 0) {
+                        val n = old.read(buf, 0, minOf(left, buf.size.toLong()).toInt())
+                        if (n < 0) throw IOException("the part on the phone is shorter than it was")
+                        sha.update(buf, 0, n)
+                        left -= n
                     }
                 }
-                if (have == song.size) {
-                    sink.publish()
-                    done = true
-                    return
+                sink.open(append = have > 0).use { out ->
+                    while (true) {
+                        if (cancelled()) throw CancellationException()
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (have + n > song.size) throw IOException("more bytes than the song has")
+                        out.write(buf, 0, n)
+                        sha.update(buf, 0, n)
+                        have += n
+                        progress(have)
+                    }
                 }
-                last = IOException("connection dropped after $have of ${song.size} bytes")
-            } catch (e: IOException) {
-                if (e is ApiException && e.status != 416 && e.status < 500) throw e // 401, 404: trying again won't help
-                if (have >= song.size || (e as? ApiException)?.status == 416) have = 0
-                last = e
             }
+            if (have == song.size) {
+                if (digest == null || digest == sha256Field(sha.digest())) return sink.publish()
+                have = 0  // whole but wrong: written anew on the next try
+                last = IOException("song ${song.id} arrived damaged")
+            } else last = IOException("connection dropped after $have of ${song.size} bytes")
+        } catch (e: OffWifiException) {
+            throw e  // the part stays for next time
+        } catch (e: IOException) {
+            if (e is ApiException && e.status == 404) sink.discard()  // gone from offbeat since the catalog
+            if (e is ApiException && e.status != 416 && e.status < 500) throw e // 401, 404: trying again won't help
+            if (have >= song.size || (e as? ApiException)?.status == 416) have = 0
+            last = e
         }
-        throw last ?: IOException("download failed")
-    } finally {
-        if (!done) sink.discard()
     }
+    throw last ?: IOException("download failed")
 }
 
 /** Song [id]'s lyrics in [dir]: <id>.lrc when timed, <id>.txt when plain; null when there are none. */

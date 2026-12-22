@@ -115,7 +115,15 @@ class SyncService : Service() {
         if (!onWifi(this)) return getString(R.string.sync_wifi_only_nothing)
         val client = Client(url, token)
         show(getString(R.string.sync_reading))
-        val catalog = client.syncCatalog()
+        val kept = File(cacheDir, "catalog.json")  // with its ETag: an unchanged catalog is not sent again
+        val catalog = try {
+            client.syncCatalog(kept)
+        } catch (e: IOException) {
+            // No answer: maybe the computer got a new address (DHCP); look for it once.
+            if (problemOf(e) != NetProblem.NO_ANSWER && problemOf(e) != NetProblem.SLOW) throw e
+            client.baseUrl = rediscover(this) ?: throw e
+            client.syncCatalog(kept)
+        }
         val store: Music = if (Build.VERSION.SDK_INT >= 29) MediaMusic(contentResolver)
         else FileMusic(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC))
         val index = SyncIndex.file(this)
@@ -134,6 +142,7 @@ class SyncService : Service() {
 
         var copied = 0
         var leftAlone = 0
+        var gone = 0
         val scan = mutableListOf<String>()
         for ((i, song) in plan.fetch.withIndex()) {
             if (cancel) throw CancellationException()
@@ -146,13 +155,28 @@ class SyncService : Service() {
             }
             val (sink, at) = target
             var shown = 0L
-            download(client, song, sink, { cancel }, { have ->
-                // Android drops notifications sent too often.
-                if (have - shown > 2 shl 20 || have == song.size) {
-                    shown = have
-                    show(getString(R.string.sync_copying, i + 1, plan.fetch.size, title), plan.fetch.size * 100, i * 100 + (have * 100 / song.size.coerceAtLeast(1)).toInt())
-                }
-            })
+            // A part from a run that stopped is resumed only for the same version of the song.
+            val part = "part:$at"
+            val partEtag = prefs.getString(part, null)
+            prefs.edit().putString(part, song.etag).apply()
+            try {
+                download(client, song, sink, { cancel || !onWifi(this) }, { have ->
+                    // Android drops notifications sent too often.
+                    if (have - shown > 2 shl 20 || have == song.size) {
+                        shown = have
+                        show(getString(R.string.sync_copying, i + 1, plan.fetch.size, title), plan.fetch.size * 100, i * 100 + (have * 100 / song.size.coerceAtLeast(1)).toInt())
+                    }
+                }, partEtag = partEtag ?: song.etag.takeIf { sink.written == 0L })
+            } catch (e: ApiException) {
+                if (e.status != 404) throw e
+                prefs.edit().remove(part).apply()
+                gone++  // deleted on the computer since the catalog: the others still come
+                continue
+            } catch (e: CancellationException) {
+                if (!onWifi(this)) throw OffWifiException()  // left home: stop, and say why
+                throw e
+            }
+            prefs.edit().remove(part).apply()
             SyncIndex.put(index, mapOf(song.id to at))
             scan += at
             copied++
@@ -187,6 +211,7 @@ class SyncService : Service() {
         return listOfNotNull(
             r.getQuantityString(R.plurals.sync_done, copied, copied, plan.skipped),
             if (leftAlone > 0) r.getQuantityString(R.plurals.sync_left_alone, leftAlone, leftAlone) else null,
+            if (gone > 0) r.getQuantityString(R.plurals.sync_gone, gone, gone) else null,
             if (listsLeft > 0) r.getQuantityString(R.plurals.sync_lists_left_alone, listsLeft, listsLeft) else null,
             lyrics.ifEmpty { null },
         ).joinToString(" ")
@@ -326,6 +351,8 @@ private class MediaMusic(private val resolver: ContentResolver) : Music {
 private class MediaSink(private val resolver: ContentResolver, private val uri: Uri) : Sink {
     override val written: Long
         get() = runCatching { resolver.openFileDescriptor(uri, "r")!!.use { it.statSize } }.getOrDefault(0)
+
+    override fun read(): java.io.InputStream = resolver.openInputStream(uri) ?: throw IOException("could not read $uri")
 
     override fun open(append: Boolean): OutputStream =
         resolver.openOutputStream(uri, if (append) "wa" else "wt") ?: throw IOException("could not open $uri")

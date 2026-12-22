@@ -195,6 +195,10 @@
         <item quantity="one">Done: %1$d copied, %2$d already there.</item>
         <item quantity="other">Done: %1$d copied, %2$d already there.</item>
     </plurals>
+    <plurals name="sync_gone">
+        <item quantity="one">%d no longer on the computer.</item>
+        <item quantity="other">%d no longer on the computer.</item>
+    </plurals>
     <plurals name="sync_left_alone">
         <item quantity="one">%d left alone: a different file has that name.</item>
         <item quantity="other">%d left alone: a different file has those names.</item>
