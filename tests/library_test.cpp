@@ -302,12 +302,38 @@ void test_migration(const fs::path& dir) {
     assert(throws([&] { Library newer(db); }));
 }
 
+// A large folder: every song comes in with its own tags, progress only goes up, and a cancel keeps what was read.
+void test_many(const fs::path& dir) {
+    const fs::path music = dir / "many";
+    fs::create_directories(music);
+    constexpr int kSongs = 150;  // more than two rounds
+    for (int i = 0; i < kSongs; ++i) write_wav(music / (std::to_string(i) + ".wav"), "T" + std::to_string(i), "A" + std::to_string(i % 7), "");
+    Library lib(":memory:");
+    int last = -1, total = 0;
+    expect(lib.scan({music}, [&](int d, int t) { assert(d >= last); last = d; total = t; }), kSongs, 0, 0, 0);
+    assert(last == kSongs && total == kSongs);
+    const auto tracks = lib.tracks();
+    assert(tracks.size() == static_cast<std::size_t>(kSongs));
+    for (const Track& t : tracks) {
+        const int i = std::stoi(fs::path(t.path).stem().string());
+        assert(t.title == "T" + std::to_string(i) && t.artist == "A" + std::to_string(i % 7));
+    }
+    // cancelled in the middle: the songs read so far are kept, the rest follow next time
+    for (int i = kSongs; i < 2 * kSongs; ++i) write_wav(music / (std::to_string(i) + ".wav"), "T" + std::to_string(i), "", "");
+    std::atomic<bool> cancel = false;
+    const ScanResult r = lib.scan({music}, [&](int d, int) { if (d >= kSongs + 70) cancel = true; }, &cancel);
+    assert(r.added >= 70 && r.added < kSongs && r.unchanged == kSongs);
+    expect(lib.scan({music}), kSongs - r.added, 0, 0, kSongs + r.added);
+    assert(lib.tracks().size() == static_cast<std::size_t>(2 * kSongs));
+}
+
 }  // namespace
 
 int main() {
     char name[] = "/tmp/offbeat-library-XXXXXX";
     const fs::path dir = mkdtemp(name);
     test_scan(dir);
+    test_many(dir);
     test_playlists(dir);
     test_history(dir);
     test_formats(dir);
