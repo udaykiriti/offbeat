@@ -803,6 +803,23 @@ QWidget* Window::make_settings() {
             d.exec();
         });
     }
+    // Discord: the only thing that tells another program what you play, so off until turned on.
+    if (!QString(OFFBEAT_DISCORD_CLIENT_ID).isEmpty()) {
+        v->addSpacing(24);
+        v->addWidget(label(tr("Discord"), "section"));
+        auto* discord = new Switch(tr("Show what I'm listening to on Discord"));
+        discord->setObjectName("discord");
+        auto* discord_about = label(tr("The Discord app on this computer shows the song, artist and album to your friends"), "dim");
+        discord_about->setContentsMargins(54, 0, 0, 0);
+        v->addWidget(discord, 0, Qt::AlignLeft);
+        v->addWidget(discord_about);
+        discord->setChecked(lib_.setting("discord", "0") == "1");
+        discord_.set_enabled(discord->isChecked());
+        connect(discord, &QCheckBox::toggled, this, [this](bool on) {
+            discord_.set_enabled(on);
+            guarded([&] { lib_.set_setting("discord", on ? "1" : "0"); });
+        });
+    }
     v->addSpacing(24);
     v->addWidget(label(tr("Help"), "section"));
     auto* help = new QHBoxLayout;

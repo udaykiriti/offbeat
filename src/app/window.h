@@ -13,6 +13,7 @@
 
 #include "app/controller.h"
 #include "app/covers.h"
+#include "app/discord.h"
 #include "app/duplicates.h"
 #include "app/eqpage.h"
 #include "app/lists.h"
@@ -146,6 +147,7 @@ private:
     Player player_;
     Controller controller_;
     Party party_{controller_, catalog_, lib_};
+    Discord discord_{controller_, OFFBEAT_DISCORD_CLIENT_ID};
     std::vector<Playlist> playlists_;
     std::map<std::int64_t, QImage> playlist_images_;  // read once; null for a playlist without one
     View view_;
