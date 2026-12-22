@@ -258,7 +258,7 @@ private fun PageFor(page: String, m: Music, snap: Snap, open: (String) -> Unit, 
         "r" -> m.artist(p[1])?.let { ar ->
             val albumsTitle = stringResource(R.string.shelf_albums)
             DetailPage(ar.name.ifEmpty { unknown }, pluralStringResource(R.plurals.albums, ar.albums.size, ar.albums.size), ar.songs, snap, back,
-                round = true, extra = {
+                round = true, line = { it.album }, extra = {
                     if (ar.albums.size > 1) shelf(albumsTitle, ar.albums) { a -> AlbumTile(a, Modifier.width(140.dp)) { open(Pages.album(a)) } }
                 }) { mod -> SongCover(ar.songs.first(), 512, mod, 0.dp) }
         } ?: LaunchedEffect(Unit) { back() }
@@ -439,7 +439,7 @@ private fun SongList(list: List<Song>, playingId: Long?, letters: Boolean = fals
 
 /** A song: cover, title, artist and album, length; the playing one in the accent. */
 @Composable
-fun SongRow(s: Song, current: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun SongRow(s: Song, current: Boolean, modifier: Modifier = Modifier, line: String = subtitle(s), onClick: () -> Unit) {
     ListItem(
         modifier = modifier.clickable(onClick = onClick),
         leadingContent = { SongCover(s, 144, Modifier.size(48.dp)) },
@@ -447,7 +447,7 @@ fun SongRow(s: Song, current: Boolean, modifier: Modifier = Modifier, onClick: (
             Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (current) MaterialTheme.colorScheme.primary else Color.Unspecified, fontWeight = if (current) FontWeight.SemiBold else null)
         },
-        supportingContent = { Text(subtitle(s), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = { if (line.isNotEmpty()) Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         trailingContent = { Text(timeText(s.durationMs), style = MaterialTheme.typography.labelMedium) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
@@ -460,7 +460,7 @@ fun SongRow(s: Song, current: Boolean, modifier: Modifier = Modifier, onClick: (
 @Composable
 private fun DetailPage(
     title: String, subtitle: String?, songs: List<Song>, snap: Snap, onBack: () -> Unit,
-    numbered: Boolean = false, round: Boolean = false, onSubtitle: (() -> Unit)? = null,
+    numbered: Boolean = false, round: Boolean = false, onSubtitle: (() -> Unit)? = null, line: (Song) -> String = ::subtitle,
     extra: LazyListScope.() -> Unit = {}, art: @Composable (Modifier) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -496,7 +496,7 @@ private fun DetailPage(
             if (numbered) itemsIndexed(songs, key = { i, s -> "$i-${s.id}" }) { i, s ->
                 TrackRow(i + 1, s, snap.song?.id == s.id, s.artist != subtitle) { PlayerService.play(ctx, songs, i) }
             } else itemsIndexed(songs, key = { i, s -> "$i-${s.id}" }) { i, s ->
-                SongRow(s, snap.song?.id == s.id) { PlayerService.play(ctx, songs, i) }
+                SongRow(s, snap.song?.id == s.id, line = line(s)) { PlayerService.play(ctx, songs, i) }
             }
         }
         // The bar over the page: only the back arrow at first, the name and a background once the cover scrolled away.
