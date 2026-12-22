@@ -252,3 +252,14 @@ these works, and where it comes from, is in `docs/algorithms.md`. Tests: in `rec
 Fisher–Yates, fading and skips, session pairs with and without history, the bandit, 20,000 songs in about a
 tenth of a second each for learning, lists and shuffle), in `app` (album gain and the -1 dB ceiling); `./gradlew
 testDebugUnitTest` (balanced shuffle against a plain one, Most played fading and weighing, old stats files).
+
+## Look and feel: rough edges
+
+A pass over both apps with long, emoji, Arabic and Hebrew names, no covers, very light and very dark covers, an
+empty library, a 900 × 600 window and 4K. With cover colours, the accent now stays readable on every surface, not
+only the background: a mid-blue cover made a dim play button in dark mode. Keyboard focus shows everywhere in the
+accent: the song row ring was two grey lines, and the sidebar playlists and music folders showed none. Long
+playlist names and page titles show in full as a tooltip. On the phone, an artist's songs show their album instead
+of the artist's name again, the pairing search looks like the app's other screens, and Cancel on the sync card sits
+beside the status line instead of on a row of its own. Tests: `ctest --test-dir build` (the contrast rule for every
+cover colour in every mode, a name for every icon-only button); `./gradlew lintDebug testDebugUnitTest`.
