@@ -98,9 +98,12 @@ class SyncService : Service() {
         return START_NOT_STICKY
     }
 
-    // Android 15 and later stop dataSync services after 6 hours a day.
+    // Android 15 and later stop dataSync services after 6 hours a day, and crash the app unless it stops within
+    // seconds; the worker may sit in a read for 30 s, so the service stops now and the worker winds down on its own.
     override fun onTimeout(startId: Int, fgsType: Int) {
         cancel = true
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun sync(chosen: Set<String>): String {
