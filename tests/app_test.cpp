@@ -20,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QTcpSocket>
 #include <QUrl>
+#include <sqlite3.h>
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
@@ -943,6 +944,12 @@ void test_phone_app(const fs::path& dir) {
     // Unpair removes this phone, and its token stops working.
     assert(lib.devices().size() == 1 && status(call("POST", "/api/unpair", token)) == 200 && lib.devices().empty());
     assert(status(call("GET", "/api/remote/state", token)) == 401 && status(call("POST", "/api/unpair", token)) == 401);
+    // A library that cannot be read is an error answer, never a crash, also for a big history body.
+    sqlite3* raw = nullptr;
+    assert(sqlite3_open(db.c_str(), &raw) == SQLITE_OK && sqlite3_exec(raw, "DROP TABLE devices", nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_close(raw);
+    assert(status(call("GET", "/api/remote/state", token)) == 500);
+    assert(status(call("POST", "/api/history", token, QByteArray(3000, ' '))) == 500);
     party->stop_phones();
     assert(!party->running());
     rig.c.quit();

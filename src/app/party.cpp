@@ -293,7 +293,13 @@ void Party::accept(QTcpServer* server, int prefix) {
         connect(s, &QTcpSocket::readyRead, this, [this, s, in] {
             if (!*in) return void(s->readAll());
             (*in)->append(s->readAll());
-            if (const Reply r = read(**in, s); r.status) {
+            Reply r;
+            try {
+                r = read(**in, s);
+            } catch (const std::exception&) {  // the library file, as in phone(); an exception must not leave a Qt slot
+                r = error(500, "The music library cannot be read");
+            }
+            if (r.status) {
                 in->reset();
                 send(s, r);
             }
