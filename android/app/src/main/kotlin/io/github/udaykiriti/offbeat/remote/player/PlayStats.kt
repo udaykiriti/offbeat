@@ -22,9 +22,7 @@ class PlayStats(private val file: File) {
         val weight = if (finished) 1.0 else if (heardMs < 30_000) 0.0 else 0.5
         val score = (old?.let { fade(it.score, last - it.last) } ?: 0.0) + fade(weight, last - at)
         all[id] = Entry((old?.count ?: 0) + 1, last, score)
-        val tmp = File(file.path + ".tmp")
-        tmp.writeText(all.entries.joinToString("") { (k, v) -> "$k ${v.count} ${v.last} ${v.score}\n" })
-        if (!tmp.renameTo(file)) tmp.delete()
+        file.writeWhole(all.entries.joinToString("") { (k, v) -> "$k ${v.count} ${v.last} ${v.score}\n" })
     }
 
     companion object {

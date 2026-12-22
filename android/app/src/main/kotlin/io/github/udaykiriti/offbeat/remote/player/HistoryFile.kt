@@ -21,9 +21,7 @@ class HistoryFile(private val file: File) : HistoryStore {
 
     override fun remove(eventIds: Set<String>) = synchronized(lock) {
         val keep = file.readLines().filter { line -> parse(line)?.let { it.eventId !in eventIds } == true }  // broken lines go too
-        val tmp = File(file.path + ".tmp")
-        tmp.writeText(keep.joinToString("") { it + "\n" })
-        check(tmp.renameTo(file)) // atomic, so a crash never loses entries offbeat has not taken
+        check(file.writeWhole(keep.joinToString("") { it + "\n" }))  // atomic, so a crash never loses entries offbeat has not taken
     }
 
     private fun parse(line: String) = runCatching {

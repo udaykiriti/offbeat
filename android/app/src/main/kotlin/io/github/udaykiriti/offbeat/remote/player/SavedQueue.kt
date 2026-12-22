@@ -1,6 +1,18 @@
 package io.github.udaykiriti.offbeat.remote.player
 
 import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Writes [text] whole or not at all: into a temporary file, flushed to the storage, then renamed over this one. Without
+ * the flush a power cut soon after can leave the renamed file empty on the flash file systems phones use. False when
+ * the rename failed; the old file is then as it was.
+ */
+fun File.writeWhole(text: String): Boolean {
+    val tmp = File("$path.tmp")
+    FileOutputStream(tmp).use { it.write(text.toByteArray()); it.fd.sync() }
+    return tmp.renameTo(this) || run { tmp.delete(); false }
+}
 
 /**
  * The phone player's queue as it was, so a crash or a reboot never loses it: queue.txt in the app's files.
@@ -10,11 +22,7 @@ data class SavedQueue(val ids: List<Long>, val index: Int, val posMs: Long, val 
     fun text() = "offbeat-queue 1\nindex=$index\npos=$posMs\nshuffle=$shuffle\nrepeat=${repeat.name}\nids=${ids.joinToString(",")}\n"
 
     /** Written whole or not at all: a crash mid-write leaves the last good one. */
-    fun write(file: File) {
-        val tmp = File(file.path + ".tmp")
-        tmp.writeText(text())
-        if (!tmp.renameTo(file)) tmp.delete()
-    }
+    fun write(file: File) { file.writeWhole(text()) }
 
     companion object {
         /** Null for anything but a whole, sensible file. */

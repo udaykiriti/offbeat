@@ -77,11 +77,17 @@ class PlayerService : Service() {
     private var counter: PlayCounter? = null
     private var chosen = false
     private var resumeOnGain = false
+    private var loading = false   // a song is being opened on [loader]
+    private var wantPlay = false  // start it once open
+    private var gen = 0           // bumped by every open and by the end, so a late open is dropped
     private var foreground = false
     private var ticks = 0
     // Files (history, the queue, the sync index) are read and written here, never on the main thread.
     private val disk = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private val prefs by lazy { getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
+    // Songs are opened here: MediaPlayer reads the file's header on open, 250 ms on a big file, which froze the tap.
+    // Made on a thread without a Looper, a player calls its listeners on the main thread, like everything else here.
+    private val loader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val prefs by lazy { applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
 
     val playing get() = cur?.isPlaying == true
     val positionMs get() = cur?.currentPosition?.toLong() ?: 0
@@ -128,6 +134,7 @@ class PlayerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        instance = this  // also when started again while stopping
         if (!foreground) { foreground = true; goForeground() }  // within 5 s of startForegroundService
         when (intent?.action) {
             "prev" -> skip(false)
@@ -143,12 +150,13 @@ class PlayerService : Service() {
         close("stopped")
         save()
         release()
+        loader.shutdownNow()
         disk.shutdown()  // what is queued still runs
         main.removeCallbacksAndMessages(null)
         unregisterReceiver(noisy)
         session.release()
         audio.abandonAudioFocusRequest(focus)
-        instance = null
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
@@ -163,13 +171,15 @@ class PlayerService : Service() {
 
     fun pause() {
         resumeOnGain = false  // paused by the user or for good: a call ending must not start it again
-        val p = cur ?: return
+        wantPlay = false
+        val p = cur ?: return changed()
         if (p.isPlaying) { counter?.poll(p.currentPosition.toLong()); p.pause() }
         changed()
     }
 
     fun resume() {
         val p = cur
+        if (loading) { wantPlay = true; return changed() }
         if (p == null) { if (queue.current != null) open(); return }
         if (audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) p.start()
         changed()
@@ -227,23 +237,31 @@ class PlayerService : Service() {
         changed()
         stopForeground(STOP_FOREGROUND_REMOVE)
         foreground = false
+        instance = null  // stopping: a song tapped now starts the service again instead of playing in this one as it goes
         stopSelf()
     }
 
-    // Opens queue.current and starts it (or only loads it, at [at] ms); a file that will not open is passed over.
-    private fun open(autoplay: Boolean = true, at: Long = 0) {
+    // Opens queue.current on [loader] and starts it (or only loads it, at [at] ms); a file that will not open is passed over.
+    private fun open(autoplay: Boolean = true, at: Long = 0, tries: Int = queue.items.size) {
         release()
-        var tries = queue.items.size
-        while (true) {
-            val s = queue.current ?: return changed()
-            cur = create(s)
-            if (cur != null) break
-            if (--tries <= 0 || queue.next(user = true) == null) return changed()
+        val s = queue.current ?: return changed()
+        val g = ++gen
+        loading = true
+        wantPlay = autoplay
+        changed()
+        load(s) { p ->
+            if (g != gen) { p?.release(); return@load }
+            loading = false
+            if (p == null) {
+                if (tries <= 1 || queue.next(user = true) == null) return@load changed()
+                return@load open(wantPlay, 0, tries - 1)
+            }
+            cur = p
+            begin()
+            if (at > 0) { p.seekTo(at.toInt()); counter?.seek(at) }
+            if (wantPlay) resume() else changed()
+            prepareNext()
         }
-        begin()
-        if (at > 0) { cur!!.seekTo(at.toInt()); counter?.seek(at) }
-        if (autoplay) resume() else changed()
-        prepareNext()
     }
 
     private fun begin() {
@@ -252,22 +270,46 @@ class PlayerService : Service() {
         counter = PlayCounter(System.currentTimeMillis(), p.duration.toLong())
     }
 
-    private fun create(s: Song): MediaPlayer? =
-        MediaPlayer.create(this, s.uri, null, attrs, audio.generateAudioSessionId())
-            ?.apply { setWakeMode(this@PlayerService, PowerManager.PARTIAL_WAKE_LOCK) }
+    // Makes the player for [s] on [loader], then gives it (null: will not open) to [done] on the main thread.
+    private fun load(s: Song, done: (MediaPlayer?) -> Unit) {
+        if (loader.isShutdown) return
+        loader.execute {
+            val p = MediaPlayer.create(this, s.uri, null, attrs, audio.generateAudioSessionId())?.apply {
+                setWakeMode(this@PlayerService, PowerManager.PARTIAL_WAKE_LOCK)
+                setOnErrorListener { mp, _, _ -> failed(mp); true }
+            }
+            if (!main.post { done(p) }) p?.release()
+        }
+    }
 
     private fun prepareNext() {
         val p = cur ?: return
-        val old = next
+        next?.let { p.setNextMediaPlayer(null); it.release() }
+        next = null
         // Settings → Gapless off: the next song opens only when this one ends.
-        next = if (prefs.getString(io.github.udaykiriti.offbeat.remote.Settings.GAPLESS, null) == "false") null
-        else queue.peekNextItem()?.let(::create)
-        p.setNextMediaPlayer(next)
-        old?.release()  // only once it is no longer cur's next: the song may end while the new one is made
+        if (prefs.getString(io.github.udaykiriti.offbeat.remote.Settings.GAPLESS, null) == "false") return
+        val s = queue.peekNextItem() ?: return
+        val g = gen
+        load(s) { n ->
+            // Still the song after the same one? Else something changed while it opened, and it is not needed.
+            if (n == null || g != gen || cur !== p || queue.peekNextItem() !== s || next != null) { n?.release(); return@load }
+            next = n
+            p.setNextMediaPlayer(n)
+        }
+    }
+
+    // A file that breaks while playing (gone, cut short) is passed over as if it ended; a broken next one is dropped.
+    private fun failed(p: MediaPlayer) {
+        if (p === next) { cur?.setNextMediaPlayer(null); next = null; p.release() }
+        if (p !== cur) return
+        close("skipped")
+        chosen = false
+        if (queue.next(user = true) == null) { release(); changed() } else open()
     }
 
     private fun completed(p: MediaPlayer) {
         if (p !== cur) return
+        gen++  // a next song still opening is not this one's any more
         counter?.finish()
         close("finished")
         chosen = false
@@ -301,13 +343,13 @@ class PlayerService : Service() {
         val i = queue.currentIndex
         if (i < 0) return
         val q = SavedQueue(queue.items.map { it.id }, i, positionMs, queue.shuffle, queue.repeat)
-        val f = queueFile(this)
-        if (!disk.isShutdown) disk.execute { runCatching { q.write(f) } }
+        if (!disk.isShutdown) disk.execute { runCatching { q.write(queueFile(this)) } }  // filesDir reads the disk too
     }
 
     private fun release() {
         cur?.release(); next?.release()
         cur = null; next = null
+        gen++; loading = false  // and drop a song still opening
     }
 
     private fun focusChanged(change: Int) {
@@ -334,7 +376,7 @@ class PlayerService : Service() {
                 PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
                 PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP)
             .setState(if (playing) PlaybackState.STATE_PLAYING else if (cur != null) PlaybackState.STATE_PAUSED
-                else PlaybackState.STATE_STOPPED, positionMs, if (playing) 1f else 0f).build())
+                else if (loading) PlaybackState.STATE_BUFFERING else PlaybackState.STATE_STOPPED, positionMs, if (playing) 1f else 0f).build())
         if (foreground) goForeground()  // updates the notification; media ones need no POST_NOTIFICATIONS
         if (cur != null) save()
         listener?.invoke()
@@ -369,8 +411,8 @@ class PlayerService : Service() {
 // Hearts kept on the phone, by MediaStore id. offbeat learns of changes through the history, and the phone of
 // offbeat's through /api/likes; newest change wins (see mergeLikes).
 class Likes(ctx: Context) {
-    private val prefs = ctx.getSharedPreferences("likes", Context.MODE_PRIVATE)
-    private val times = ctx.getSharedPreferences("like-times", Context.MODE_PRIVATE)  // when the phone last changed each heart
+    private val prefs = ctx.applicationContext.getSharedPreferences("likes", Context.MODE_PRIVATE)
+    private val times = ctx.applicationContext.getSharedPreferences("like-times", Context.MODE_PRIVATE)  // when the phone last changed each heart
     fun has(s: Song) = prefs.getBoolean(s.id.toString(), false)
     fun set(s: Song, on: Boolean) {
         store(s.id, on)
