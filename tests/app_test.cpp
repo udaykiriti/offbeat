@@ -347,6 +347,9 @@ void test_window(const fs::path& dir) {
         w.show();
         wait_for([&] { return lib.tracks().size() == 6 && lib.unanalysed().empty(); });
         assert(lib.features().size() == 6);
+        for (const auto* b : w.findChildren<QAbstractButton*>())  // a screen reader can name every icon-only button
+            if (b->text().isEmpty() && b->focusPolicy() != Qt::NoFocus && !qobject_cast<const QLineEdit*>(b->parentWidget()))  // Qt's own: not ours
+                assert((!b->accessibleName().isEmpty()));
         auto* table = w.findChild<TrackTable*>("allsongs");
         wait_for([&] { return table->songs().rowCount() == 6; });
         for (const auto page : {Window::library, Window::queue, Window::settings, Window::equaliser, Window::duplicates, Window::home}) {

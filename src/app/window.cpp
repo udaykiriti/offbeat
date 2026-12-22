@@ -1006,6 +1006,7 @@ void Window::fill_songs() {
     head_kind_->setText(kind);
     head_kind_->setVisible(!kind.isEmpty());
     head_title_->setText(title);
+    head_title_->setToolTip(title.toHtmlEscaped());  // a long name is cut
     head_line_->setText(line);
     head_line_->setVisible(!line.isEmpty());
     head_more_->setVisible(view_.kind == View::playlist);
@@ -1058,6 +1059,7 @@ void Window::fill_playlists() {
     for (const Playlist& p : playlists_) {
         auto* item = new QListWidgetItem(qs(p.name).simplified(), playlist_list_);
         item->setData(Qt::UserRole, static_cast<qlonglong>(p.id));
+        item->setToolTip(item->text().toHtmlEscaped());  // the sidebar cuts long names
         auto found = playlist_images_.find(p.id);
         if (found == playlist_images_.end()) {
             const std::string bytes = lib_.playlist_image(p.id);

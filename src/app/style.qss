@@ -75,6 +75,7 @@ QHeaderView::section { padding: 0 12px; border-bottom: 1px solid @divider@; }
 #playlists::item, #folders::item { padding: 7px 10px; border-radius: 8px; color: @text_secondary@; }
 #playlists::item:hover { color: @text@; background: @surface_variant@; }
 #playlists::item:selected, #folders::item:selected { color: @text@; background: @divider@; }
+#playlists::item:focus, #folders::item:focus { border: 1px solid @accent@; }
 #folders { background: @surface@; border-radius: 10px; padding: 6px; }
 
 QScrollBar:vertical { width: 10px; background: transparent; margin: 2px; }

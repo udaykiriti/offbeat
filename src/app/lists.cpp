@@ -43,10 +43,15 @@ public:
         const bool hovered = view_->viewport()->underMouse() && mouse.y() >= o.rect.top() && mouse.y() <= o.rect.bottom();
         const bool selected = o.state & QStyle::State_Selected, current = id == shared_.current;
         if (selected || hovered) p->fillRect(o.rect, selected ? colour::line : colour::hover);
-        if (view_->hasFocus() && i.row() == view_->currentIndex().row()) {  // a ring around the whole row
-            p->setPen(colour::dim);
+        if (view_->hasFocus() && i.row() == view_->currentIndex().row()) {  // a ring around the whole row, in the accent
+            p->setPen(colour::accent);
             p->drawLine(o.rect.topLeft(), o.rect.topRight());
             p->drawLine(o.rect.bottomLeft(), o.rect.bottomRight());
+            const auto* header = view_->horizontalHeader();
+            if (header->visualIndex(i.column()) == 0) p->drawLine(o.rect.topLeft(), o.rect.bottomLeft());
+            int last = header->count() - 1;
+            while (last > 0 && header->isSectionHidden(header->logicalIndex(last))) --last;
+            if (header->visualIndex(i.column()) == last) p->drawLine(o.rect.topRight(), o.rect.bottomRight());
         }
         if (!t) return;
         const QRect r = o.rect.adjusted(kPad, 0, -kPad, 0);
