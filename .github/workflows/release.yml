@@ -50,7 +50,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DOFFBEAT_DISCORD_CLIENT_ID=1584995635919069224  # Discord application "offbeat"; not a secret
           cmake --build build
           ctest --test-dir build --output-on-failure
 
