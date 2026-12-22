@@ -790,6 +790,7 @@ void test_phone_app(const fs::path& dir) {
     assert(devices[0].token_hash == QCryptographicHash::hash(token, QCryptographicHash::Sha256).toStdString());
     assert(status(pair(party->pair_code(), QString(39, 'x') + QString::fromUtf8("\xF0\x9F\x8E\x89"))) == 200);  // cut, but not inside a character
     assert(lib.devices()[2].name == std::string(39, 'x'));
+    lib.remove_device(lib.devices()[2].token_hash);  // the later counts are of the two phones above
 
     // A party guest has no remote rights; a paired phone needs no party code; a removed one is refused.
     assert(party->start(QHostAddress::LocalHost, 8, port) && status(call("GET", "/")) == 200);
