@@ -290,3 +290,11 @@ before they replace the old file. Cold start 2.0–4.4 s → 1.8–2.1 s; scroll
 janky frames 59 % → 46 % (software-drawn emulator); memory 122 → 106 MB; strict-mode lines 367 → 243.
 Tests: `./gradlew testDebugUnitTest` (letters each once, # last; a file written whole or left as it was; the saved
 queue).
+
+## Small gaps closed
+
+- On the phone, Previous starts the song again once it has played past 3 seconds, and on the first song, as offbeat on the computer does. It no longer counts the song as skipped.
+- On the phone, when the queue runs out, Play starts it again from the first song instead of replaying the last one.
+- The phone's lock screen and media controls show the song's cover.
+- On the computer, Settings shows the new address after a Wi-Fi change or a new DHCP lease. A pairing code already given out stays the same.
+- On the computer, a damaged file whose header claims an impossible length is treated as having an unknown length.
