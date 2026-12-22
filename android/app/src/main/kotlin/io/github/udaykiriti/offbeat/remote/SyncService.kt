@@ -70,13 +70,13 @@ class SyncService : Service() {
         if (intent?.action == CANCEL) {
             if (worker == null) stopSelf() else {
                 cancel = true
-                show("Stopping…")
+                show(getString(R.string.sync_stopping))
             }
             return START_NOT_STICKY
         }
         getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel(CHANNEL, "Sync", NotificationManager.IMPORTANCE_LOW))
-        val n = notification("Getting ready…", 0, 0)
+            .createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_sync), NotificationManager.IMPORTANCE_LOW))
+        val n = notification(getString(R.string.sync_getting_ready), 0, 0)
         if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(ID, n)
         if (worker != null) return START_NOT_STICKY
@@ -87,11 +87,12 @@ class SyncService : Service() {
             val end = try {
                 sync(chosen)
             } catch (e: CancellationException) {
-                "Cancelled. No playlist files were written."
-            } catch (e: ApiException) {
-                if (e.needsPairing) "offbeat no longer knows this phone. Pair it again." else "Stopped: ${e.message}"
+                getString(R.string.sync_cancelled)
             } catch (e: Exception) {
-                "Stopped: ${e.message}"
+                val p = problemOf(e)
+                // A write that failed on the phone is not offbeat's fault; say so in its own words.
+                if (p == NetProblem.OTHER && e is IOException) getString(R.string.sync_stopped_phone)
+                else getString(R.string.sync_stopped, getString(p.words()))
             }
             main.post { finish(end) }
         }.apply { start() }
@@ -110,10 +111,10 @@ class SyncService : Service() {
         val prefs = getSharedPreferences("offbeat", Context.MODE_PRIVATE)
         val url = baseUrlFor(prefs.getString("address", "") ?: "") // home network addresses only
         val token = prefs.getString("token", null)
-        if (url == null || token == null) return "Connect to offbeat first."
-        if (!onWifi(this)) return "Sync works only on Wi-Fi. Nothing was copied."
+        if (url == null || token == null) return getString(R.string.sync_pair_first)
+        if (!onWifi(this)) return getString(R.string.sync_wifi_only_nothing)
         val client = Client(url, token)
-        show("Reading the library…")
+        show(getString(R.string.sync_reading))
         val catalog = client.syncCatalog()
         val store: Music = if (Build.VERSION.SDK_INT >= 29) MediaMusic(contentResolver)
         else FileMusic(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC))
@@ -128,15 +129,16 @@ class SyncService : Service() {
 
         val need = plan.fetch.sumOf { it.size }
         val free = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
-        if (need > free) return "Not enough space: the songs need ${need shr 20} MB and ${free shr 20} MB are free."
+        if (need > free) return getString(R.string.sync_no_space, android.text.format.Formatter.formatShortFileSize(this, need),
+            android.text.format.Formatter.formatShortFileSize(this, free))
 
         var copied = 0
         var leftAlone = 0
         val scan = mutableListOf<String>()
         for ((i, song) in plan.fetch.withIndex()) {
             if (cancel) throw CancellationException()
-            if (!onWifi(this)) throw IOException("Wi-Fi is gone")
-            val title = if (song.artist.isEmpty()) song.title else "${song.title} – ${song.artist}"
+            if (!onWifi(this)) throw OffWifiException()
+            val title = if (song.artist.isEmpty()) song.title else getString(R.string.song_by, song.title, song.artist)
             val target = store.sink(song)
             if (target == null) {
                 leftAlone++
@@ -148,7 +150,7 @@ class SyncService : Service() {
                 // Android drops notifications sent too often.
                 if (have - shown > 2 shl 20 || have == song.size) {
                     shown = have
-                    show("Copying ${i + 1} of ${plan.fetch.size}: $title", plan.fetch.size * 100, i * 100 + (have * 100 / song.size.coerceAtLeast(1)).toInt())
+                    show(getString(R.string.sync_copying, i + 1, plan.fetch.size, title), plan.fetch.size * 100, i * 100 + (have * 100 / song.size.coerceAtLeast(1)).toInt())
                 }
             })
             SyncIndex.put(index, mapOf(song.id to at))
@@ -156,7 +158,7 @@ class SyncService : Service() {
             copied++
         }
 
-        show("Writing the playlists…")
+        show(getString(R.string.sync_writing_lists))
         val owned = prefs.getStringSet("synced_lists", emptySet())!!.associate { it.substringBefore('\t') to it.substringAfter('\t') }
         val mine = owned.toMutableMap()
         var listsLeft = 0
@@ -170,22 +172,24 @@ class SyncService : Service() {
         SyncIndex.putLists(SyncIndex.listsFile(this), written)
 
         // Android 11 and later do not let the app read .lrc files next to songs, so lyrics go to app-private storage.
-        show("Getting lyrics…")
         val ids = catalog.lists.filter { it.name in chosen }.flatMap { it.ids }.filter { it in catalog.songs }.distinct()
-        val lyrics = try {
-            "${fetchLyrics(client, ids, File(filesDir, "lyrics")) { cancel }} with lyrics."
+        val lyrics = if (!Settings.read(PrefsStore(prefs)).syncLyrics) "" else try {  // Settings → Sync lyrics
+            show(getString(R.string.sync_lyrics))
+            val n = fetchLyrics(client, ids, File(filesDir, "lyrics")) { cancel }
+            resources.getQuantityString(R.plurals.sync_with_lyrics, n, n)
         } catch (e: IOException) {
-            "Lyrics stopped: ${e.message}"
+            getString(R.string.sync_lyrics_stopped, getString(problemOf(e).words()))
         }
         if (Build.VERSION.SDK_INT < 29 && scan.isNotEmpty()) MediaScannerConnection.scanFile(this, scan.toTypedArray(), null, null)
 
         io.github.udaykiriti.offbeat.remote.player.HistoryUpload.sendSoon(this)  // on Wi-Fi and paired just now, so a good moment to hand over plays
-        return buildString {
-            append("Done: $copied copied, ${plan.skipped} already there.")
-            if (leftAlone > 0) append(" $leftAlone left alone: a different file has that name.")
-            if (listsLeft > 0) append(" $listsLeft playlist files left alone: a file not written by offbeat has that name.")
-            append(" ").append(lyrics)
-        }
+        val r = resources
+        return listOfNotNull(
+            r.getQuantityString(R.plurals.sync_done, copied, copied, plan.skipped),
+            if (leftAlone > 0) r.getQuantityString(R.plurals.sync_left_alone, leftAlone, leftAlone) else null,
+            if (listsLeft > 0) r.getQuantityString(R.plurals.sync_lists_left_alone, listsLeft, listsLeft) else null,
+            lyrics.ifEmpty { null },
+        ).joinToString(" ")
     }
 
     private fun show(text: String, max: Int = 0, value: Int = 0) {
@@ -206,7 +210,7 @@ class SyncService : Service() {
 
     private fun base(text: String) = Notification.Builder(this, CHANNEL)
         .setSmallIcon(android.R.drawable.stat_sys_download_done)
-        .setContentTitle("offbeat sync")
+        .setContentTitle(getString(R.string.sync_notification_title))
         .setContentText(text)
         .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
 
@@ -215,7 +219,7 @@ class SyncService : Service() {
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setProgress(max, value, max == 0)
-        .addAction(Notification.Action.Builder(null, "Cancel",
+        .addAction(Notification.Action.Builder(null, getString(R.string.cancel),
             PendingIntent.getService(this, 1, Intent(this, SyncService::class.java).setAction(CANCEL), PendingIntent.FLAG_IMMUTABLE)).build())
         .build()
 }

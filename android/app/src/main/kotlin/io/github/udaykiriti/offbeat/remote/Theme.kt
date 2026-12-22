@@ -1,48 +1,104 @@
 package io.github.udaykiriti.offbeat.remote
 
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-// The orange of offbeat's icon, for phones without wallpaper colours (before Android 12).
-private val light = lightColorScheme(
-    primary = Color(0xFF9A4A14), onPrimary = Color.White, primaryContainer = Color(0xFFFFDBC8), onPrimaryContainer = Color(0xFF341100),
-    secondary = Color(0xFF765849), onSecondary = Color.White, secondaryContainer = Color(0xFFFFDBC8), onSecondaryContainer = Color(0xFF2B160A),
-    tertiary = Color(0xFF645F30), tertiaryContainer = Color(0xFFEBE3A9), onTertiaryContainer = Color(0xFF1F1C00),
-    background = Color(0xFFFFF8F5), onBackground = Color(0xFF221A15), surface = Color(0xFFFFF8F5), onSurface = Color(0xFF221A15),
-    surfaceVariant = Color(0xFFF4DED4), onSurfaceVariant = Color(0xFF52443C), outline = Color(0xFF85746B), outlineVariant = Color(0xFFD7C2B9),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFFF1EB), surfaceContainer = Color(0xFFFCEBE3),
-    surfaceContainerHigh = Color(0xFFF6E5DD), surfaceContainerHighest = Color(0xFFF0DFD8),
-)
-private val dark = darkColorScheme(
-    primary = Color(0xFFFFB68B), onPrimary = Color(0xFF562000), primaryContainer = Color(0xFF7B3400), onPrimaryContainer = Color(0xFFFFDBC8),
-    secondary = Color(0xFFE6BEAB), onSecondary = Color(0xFF432B1E), secondaryContainer = Color(0xFF5C4033), onSecondaryContainer = Color(0xFFFFDBC8),
-    tertiary = Color(0xFFCFC890), tertiaryContainer = Color(0xFF4C4719), onTertiaryContainer = Color(0xFFEBE3A9),
-    background = Color(0xFF1A120D), onBackground = Color(0xFFF0DFD8), surface = Color(0xFF1A120D), onSurface = Color(0xFFF0DFD8),
-    surfaceVariant = Color(0xFF52443C), onSurfaceVariant = Color(0xFFD7C2B9), outline = Color(0xFFA08D84), outlineVariant = Color(0xFF52443C),
-    surfaceContainerLowest = Color(0xFF140D08), surfaceContainerLow = Color(0xFF221A15), surfaceContainer = Color(0xFF271E19),
-    surfaceContainerHigh = Color(0xFF322823), surfaceContainerHighest = Color(0xFF3D332D),
-)
+/** The faint role of docs/themes.md (lyric lines away from the one sung), which Material has no name for. */
+val LocalFaint = staticCompositionLocalOf { Color.Gray }
 
+/** False when the system's "Remove animations" is on. Compose's own animations follow it already; this is for the rest. */
+val LocalMotion = staticCompositionLocalOf { true }
+
+private fun c(argb: Int) = Color(argb)
+
+/** docs/themes.md roles as a Material 3 scheme. Containers are the accent faded into the background, text on them. */
+private fun schemeOf(p: Palette, dark: Boolean, inverseAccent: Int): ColorScheme {
+    val accentSoft = mix(p.background, p.accent, if (dark) 0.28 else 0.18)
+    val accentFaint = mix(p.background, p.accent, if (dark) 0.16 else 0.10)
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = c(p.accent), onPrimary = c(p.onAccent), primaryContainer = c(accentSoft), onPrimaryContainer = c(p.text),
+        inversePrimary = c(inverseAccent),
+        secondary = c(p.accent), onSecondary = c(p.onAccent), secondaryContainer = c(accentFaint), onSecondaryContainer = c(p.text),
+        tertiary = c(p.accent), onTertiary = c(p.onAccent), tertiaryContainer = c(accentSoft), onTertiaryContainer = c(p.text),
+        background = c(p.background), onBackground = c(p.text), surface = c(p.background), onSurface = c(p.text),
+        surfaceVariant = c(p.surfaceVariant), onSurfaceVariant = c(p.textSecondary), surfaceTint = c(p.accent),
+        inverseSurface = c(p.text), inverseOnSurface = c(p.background),
+        error = c(p.error), onError = c(p.background), errorContainer = c(mix(p.background, p.error, 0.2)), onErrorContainer = c(p.text),
+        outline = c(p.outline), outlineVariant = c(p.divider), scrim = Color.Black,
+        surfaceBright = c(p.surfaceVariant), surfaceDim = c(p.background),
+        surfaceContainerLowest = c(p.background), surfaceContainerLow = c(mix(p.background, p.surface, 0.5)),
+        surfaceContainer = c(p.surface), surfaceContainerHigh = c(p.surfaceVariant), surfaceContainerHighest = c(p.divider),
+    )
+}
+
+/** Whether [mode] draws dark right now. */
 @Composable
-fun OffbeatTheme(content: @Composable () -> Unit) {
-    val darkMode = isSystemInDarkTheme()
-    val colors = if (Build.VERSION.SDK_INT >= 31) {
-        val ctx = LocalContext.current
-        if (darkMode) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-    } else if (darkMode) dark else light
-    MaterialTheme(colorScheme = colors, content = content)
+fun isDark(mode: ThemeMode) = when (mode) { ThemeMode.SYSTEM -> isSystemInDarkTheme(); ThemeMode.LIGHT -> false; else -> true }
+
+/** The mode a palette is made for: SYSTEM resolved to light or dark. */
+@Composable
+fun resolvedMode(mode: ThemeMode) = if (!isDark(mode)) ThemeMode.LIGHT else if (mode == ThemeMode.BLACK) ThemeMode.BLACK else ThemeMode.DARK
+
+/**
+ * Light, dark or black with an accent, as Settings says (docs/themes.md). [cover] is the accent of the playing
+ * song's cover, for Cover colours; it moves to a new one in 300 ms. The system bars' icons follow light and dark.
+ */
+@Composable
+fun OffbeatTheme(settings: Settings, cover: Int?, content: @Composable () -> Unit) {
+    val mode = resolvedMode(settings.mode)
+    val dark = mode != ThemeMode.LIGHT
+    val ctx = LocalContext.current
+    val wanted = when (settings.accent) {
+        Accent.COVER -> cover ?: if (dark) Accent.OFFBEAT.dark else Accent.OFFBEAT.light
+        else -> if (dark) settings.accent.dark else settings.accent.light
+    }
+    val accent by animateColorAsState(Color(wanted), tween(300, easing = FastOutSlowInEasing), label = "accent")
+    val p = palette(accent.toArgb(), mode)
+    val colors = if (settings.accent == Accent.WALLPAPER && Build.VERSION.SDK_INT >= 31) {
+        val d = if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        if (mode == ThemeMode.BLACK) d.copy(background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0F0F0F), surfaceContainer = Color(0xFF0F0F0F), surfaceDim = Color.Black) else d
+    } else schemeOf(p, dark, if (dark) settings.accent.light else settings.accent.dark)
+
+    val activity = ctx as? ComponentActivity
+    DisposableEffect(dark, activity) {
+        val bar = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        activity?.enableEdgeToEdge(bar, bar)
+        onDispose {}
+    }
+    val motion = remember(ctx) {
+        android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }
+    CompositionLocalProvider(LocalFaint provides c(p.faint), LocalMotion provides motion) {
+        MaterialTheme(colorScheme = colors, content = content)
+    }
 }
 
 /** Material icons that material-icons-core lacks, as path data, instead of the large extended set. */
@@ -60,6 +116,10 @@ object Ic {
     val Remote = icon("M15 9H9c-.55 0-1 .45-1 1v12c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V10c0-.55-.45-1-1-1zm-3 6c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM7.05 6.05l1.41 1.41C9.37 6.56 10.62 6 12 6s2.63.56 3.54 1.46l1.41-1.41C15.68 4.78 13.93 4 12 4s-3.68.78-4.95 2.05zM12 0C8.96 0 6.21 1.23 4.22 3.22l1.41 1.41C7.26 3.01 9.51 2 12 2s4.74 1.01 6.36 2.64l1.41-1.41C17.79 1.23 15.04 0 12 0z")
     val Volume = icon("M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z")
     val Lyrics = icon("M14 17H4v2h10v-2zm6-8H4v2h16V9zM4 15h16v-2H4v2zM4 5v2h16V5H4z")
+    val WifiOff = icon("M23.64 7c-.45-.34-4.93-4-11.64-4-1.5 0-2.89.19-4.15.48L18.18 13.8 23.64 7zm-6.6 8.22L3.27 1.44 2 2.72l2.05 2.06C1.91 5.76.59 6.82.36 7l11.63 14.49.01.01.01-.01 3.9-4.86 3.32 3.32 1.27-1.27-3.46-3.46z")
+    val Palette = icon("M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9c-.83 0-1.5-.67-1.5-1.5S5.67 9 6.5 9 8 9.67 8 10.5 7.33 12 6.5 12zm3-4C8.67 8 8 7.33 8 6.5S8.67 5 9.5 5s1.5.67 1.5 1.5S10.33 8 9.5 8zm5 0c-.83 0-1.5-.67-1.5-1.5S13.67 5 14.5 5s1.5.67 1.5 1.5S15.33 8 14.5 8zm3 4c-.83 0-1.5-.67-1.5-1.5S16.67 9 17.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z")
+    val Storage = icon("M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z")
+    val Shield = icon("M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z")
     val Computer = icon("M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z")
 
     private fun icon(d: String) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)

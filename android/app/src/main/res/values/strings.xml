@@ -1,0 +1,254 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every word the app shows, so it can be translated. Plain, short, the way offbeat on the computer speaks. -->
+<resources>
+    <string name="app_name" translatable="false">offbeat</string>
+
+    <!-- Tabs and screens -->
+    <string name="tab_remote">Remote</string>
+    <string name="tab_sync">Sync</string>
+    <string name="tab_player">Player</string>
+    <string name="sync_title">Copy to this phone</string>
+    <string name="player_title">On this phone</string>
+    <string name="settings">Settings</string>
+    <string name="back">Back</string>
+    <string name="offbeat_on">offbeat on %1$s</string>
+    <string name="offbeat_version">offbeat %1$s</string>
+
+    <!-- First run -->
+    <string name="onboard_1_title">Your music, your way</string>
+    <string name="onboard_1_text">offbeat is a music player for your computer. This app is its friend on your phone.</string>
+    <string name="onboard_2_title">Works offline</string>
+    <string name="onboard_2_text">No account, no internet, no ads, no tracking. Nothing leaves your Wi-Fi.</string>
+    <string name="onboard_3_title">Pair, or just play</string>
+    <string name="onboard_3_text">Pair with offbeat on your computer to control it and copy music over Wi-Fi. Or just play the music already on this phone.</string>
+    <string name="onboard_page">Page %1$d of %2$d</string>
+    <string name="skip">Skip</string>
+    <string name="next_page">Next</string>
+    <string name="get_started">Get started</string>
+
+    <!-- Playing -->
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+    <string name="shuffle_on">Shuffle is on</string>
+    <string name="shuffle_off">Shuffle is off</string>
+    <string name="repeat_off">Repeat is off</string>
+    <string name="repeat_all">Repeat all</string>
+    <string name="repeat_one">Repeat one</string>
+    <string name="position">Position</string>
+    <string name="time_of">%1$s of %2$s</string>
+    <string name="volume">Volume</string>
+    <string name="nothing_playing">Nothing playing</string>
+    <string name="connecting">Connecting…</string>
+    <string name="like">Like</string>
+    <string name="unlike">Unlike</string>
+    <string name="show_lyrics">Show lyrics</string>
+    <string name="hide_lyrics">Hide lyrics</string>
+    <string name="open_player">Open the player</string>
+    <string name="close_player">Close the player</string>
+    <string name="playing_here">Playing on this phone</string>
+    <string name="play_all">Play all</string>
+    <string name="unknown">Unknown</string>
+    <string name="song_by">%1$s – %2$s</string>
+    <plurals name="songs">
+        <item quantity="one">%d song</item>
+        <item quantity="other">%d songs</item>
+    </plurals>
+
+    <!-- Remote -->
+    <string name="search_library">Search the library</string>
+    <string name="search_title">Search offbeat</string>
+    <string name="search_hint">Songs, artists, albums</string>
+    <string name="search">Search</string>
+    <string name="clear">Clear</string>
+    <string name="nothing_found">Nothing found. Try fewer words.</string>
+    <string name="more">More</string>
+    <string name="more_for">More for %1$s</string>
+    <string name="up_next">Up next</string>
+    <string name="queue_actions">Queue actions</string>
+    <string name="play_next">Play next</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="remove">Remove</string>
+    <string name="play_song">Play %1$s</string>
+    <string name="add_song">Add %1$s to the queue</string>
+    <string name="playing_song">Playing %1$s</string>
+    <string name="added_song">Added %1$s</string>
+    <string name="command_failed">That did not work. %1$s</string>
+    <string name="forget_menu">Forget this computer</string>
+    <string name="forget_title">Forget this computer?</string>
+    <string name="forget_text">The phone stops controlling offbeat and syncing from it until you pair again. offbeat forgets the phone too.</string>
+    <string name="forget">Forget</string>
+    <string name="forgotten_both">Forgotten, here and in offbeat.</string>
+    <string name="forgotten_here">Forgotten on this phone. offbeat could not be reached, so remove the phone in its Settings too.</string>
+
+    <!-- Pairing -->
+    <string name="pair">Pair</string>
+    <string name="pair_title">Pair with offbeat on your computer</string>
+    <string name="pair_title_short">Pair with offbeat</string>
+    <string name="pair_why_remote">Then this phone shows what offbeat plays and controls it: play, skip, volume, the queue and search.</string>
+    <string name="pair_why_sync">Then this phone copies Liked songs and playlists from offbeat over Wi-Fi.</string>
+    <string name="finding">Looking for offbeat on this Wi-Fi…</string>
+    <string name="found_resolving">Looking it up…</string>
+    <string name="found_not_home">Not at a home network address, so this app will not use it.</string>
+    <string name="found_version">offbeat %1$s · %2$s</string>
+    <string name="found_hint">When it shows up, tap it, then type the code from \"Pair phone\" in offbeat\'s Settings.</string>
+    <string name="tag_phone">Phone app on</string>
+    <string name="tag_party">Party mode on</string>
+    <string name="empty_computer">No offbeat found yet</string>
+    <string name="empty_computer_hints">• The phone and the computer must be on the same Wi-Fi.\n• In offbeat, open Settings and switch on \"Phone app\".\n• Your computer\'s firewall may block it: see the hint under Phone app in offbeat\'s Settings.</string>
+    <string name="look_again">Look again</string>
+    <string name="enter_address">Enter address instead</string>
+    <string name="address_hint">Type the address shown under \"Phone app\" in offbeat\'s Settings.</string>
+    <string name="address">Address</string>
+    <string name="address_example" translatable="false">192.168.1.20:8642</string>
+    <string name="connect">Connect</string>
+    <string name="code_title">Enter the code</string>
+    <string name="code_hint">In offbeat, open Settings and press \"Pair phone\". Type the 6-digit code it shows.</string>
+    <string name="code_label">6-digit code</string>
+    <plurals name="code_typed">
+        <item quantity="one">%d of 6 digits typed</item>
+        <item quantity="other">%d of 6 digits typed</item>
+    </plurals>
+    <string name="android_phone">Android phone</string>
+    <string name="pair_not_offbeat">That is not offbeat, or a version this app does not know.</string>
+    <string name="pair_no_answer">No answer from %1$s. %2$s</string>
+    <string name="pair_wrong_code">Wrong code. Check the code offbeat shows.</string>
+    <string name="pair_too_many">Too many wrong codes. Wait a minute and try again.</string>
+    <string name="pair_failed">Pairing did not work. %1$s</string>
+    <string name="pair_bad_address">Type the address offbeat shows, like 192.168.1.20:8642. Only home network addresses work (10.x, 172.16-31.x, 192.168.x).</string>
+
+    <!-- Network problems, in plain words -->
+    <string name="cant_reach">Can\'t reach offbeat</string>
+    <string name="err_off_wifi">This phone is not on Wi-Fi. offbeat only talks over your own Wi-Fi.</string>
+    <string name="err_no_answer">offbeat did not answer. Check that it is running and on the same Wi-Fi.</string>
+    <string name="err_slow">offbeat took too long to answer. Try again in a moment.</string>
+    <string name="err_not_paired">offbeat no longer knows this phone. Pair it again.</string>
+    <string name="err_too_many">Too many tries. Wait a minute and try again.</string>
+    <string name="err_refused">offbeat could not do that just now.</string>
+    <string name="err_other">Something went wrong on the way. Try again.</string>
+    <string name="retry">Retry</string>
+    <string name="banner_off_wifi">Not on Wi-Fi. The phone\'s own music still plays.</string>
+
+    <!-- Sync -->
+    <string name="sync_explain">Songs go to Music/Artist/Album with a playlist file for each list, as offbeat\'s \"Send to phone\" does over USB. Songs already there are skipped and nothing is ever deleted. Wi-Fi only.</string>
+    <string name="reload_lists">Reload the lists</string>
+    <string name="liked_songs">Liked songs</string>
+    <string name="count_and_size">%1$s · %2$s</string>
+    <string name="sync_now">Sync now</string>
+    <string name="sync_now_count">Sync now · %1$s, %2$s</string>
+    <string name="syncing">Syncing</string>
+    <string name="sync_starting">Starting…</string>
+    <string name="sync_wifi_only">Sync works only on Wi-Fi.</string>
+    <string name="sync_needs_storage">Without storage access songs cannot go to Music/.</string>
+    <string name="empty_synced">Nothing synced yet. Tick the lists you want, then Sync now.</string>
+    <string name="ask_storage_title">Allow storage</string>
+    <string name="ask_storage_text">Songs are copied into the Music folder on this phone. Android asks you to allow storage for that. Nothing is ever deleted.</string>
+    <string name="ask_notify_title">Show sync progress?</string>
+    <string name="ask_notify_text">Sync runs in the background. A notification shows how far it got and has Cancel. You can say no; sync works either way.</string>
+    <string name="continue_">Continue</string>
+    <string name="not_now">Not now</string>
+    <string name="cancel">Cancel</string>
+    <string name="channel_sync">Sync</string>
+    <string name="channel_player">Playing</string>
+    <string name="sync_notification_title">offbeat sync</string>
+    <string name="sync_getting_ready">Getting ready…</string>
+    <string name="sync_stopping">Stopping…</string>
+    <string name="sync_reading">Reading the library…</string>
+    <string name="sync_copying">Copying %1$d of %2$d: %3$s</string>
+    <string name="sync_writing_lists">Writing the playlists…</string>
+    <string name="sync_lyrics">Getting lyrics…</string>
+    <string name="sync_cancelled">Cancelled. No playlist files were written.</string>
+    <string name="sync_stopped">Stopped. %1$s</string>
+    <string name="sync_stopped_phone">Stopped: the phone could not write the songs. Check that it has space.</string>
+    <string name="sync_pair_first">Pair with offbeat first.</string>
+    <string name="sync_wifi_only_nothing">Sync works only on Wi-Fi. Nothing was copied.</string>
+    <string name="sync_no_space">Not enough space: the songs need %1$s and %2$s are free.</string>
+    <string name="sync_lyrics_stopped">Lyrics stopped. %1$s</string>
+    <plurals name="sync_done">
+        <item quantity="one">Done: %1$d copied, %2$d already there.</item>
+        <item quantity="other">Done: %1$d copied, %2$d already there.</item>
+    </plurals>
+    <plurals name="sync_left_alone">
+        <item quantity="one">%d left alone: a different file has that name.</item>
+        <item quantity="other">%d left alone: a different file has those names.</item>
+    </plurals>
+    <plurals name="sync_lists_left_alone">
+        <item quantity="one">%d playlist file left alone: a file not written by offbeat has that name.</item>
+        <item quantity="other">%d playlist files left alone: files not written by offbeat have those names.</item>
+    </plurals>
+    <plurals name="sync_with_lyrics">
+        <item quantity="one">%d with lyrics.</item>
+        <item quantity="other">%d with lyrics.</item>
+    </plurals>
+
+    <!-- Player -->
+    <string name="shelf_songs">Songs</string>
+    <string name="shelf_albums">Albums</string>
+    <string name="shelf_artists">Artists</string>
+    <string name="shelf_playlists">Playlists</string>
+    <string name="shelf_liked">Liked</string>
+    <string name="music_access_title">Play the music on this phone</string>
+    <string name="music_access_why">offbeat plays the music in the Music folder on this phone. To list it, Android asks you to allow access to music and audio. The app only reads it: it never changes or deletes a file.</string>
+    <string name="music_access_refused">If Android does not ask, allow \"Music and audio\" in this app\'s settings.</string>
+    <string name="music_access_allow">Allow access to music</string>
+    <string name="open_settings">Open settings</string>
+    <string name="music_unreadable">The Music folder could not be read.</string>
+    <string name="empty_music">No music on this phone yet. Copy some into the Music folder, or use Sync.</string>
+    <string name="empty_liked">Nothing liked yet. Tap the heart while a song plays.</string>
+    <string name="empty_playlists">No playlists yet. Wi-Fi sync brings offbeat\'s; .m3u8 files in Music/ show here too.</string>
+    <string name="empty_queue">The queue is empty. Search to add songs.</string>
+    <string name="empty_lyrics">No lyrics for this song. Wi-Fi sync brings the lyrics offbeat has.</string>
+    <string name="reload">Reload</string>
+
+    <!-- Settings -->
+    <string name="set_appearance">Appearance</string>
+    <string name="set_mode">Mode</string>
+    <string name="mode_system">Same as the phone</string>
+    <string name="mode_light">Light</string>
+    <string name="mode_dark">Dark</string>
+    <string name="mode_black">AMOLED black</string>
+    <string name="set_accent">Accent colour</string>
+    <string name="accent_offbeat">offbeat orange</string>
+    <string name="accent_blue">Blue</string>
+    <string name="accent_teal">Teal</string>
+    <string name="accent_green">Green</string>
+    <string name="accent_amber">Amber</string>
+    <string name="accent_rose">Rose</string>
+    <string name="accent_cover">Cover colours</string>
+    <string name="accent_wallpaper">Wallpaper</string>
+    <string name="accent_cover_hint">The colour follows the cover of the song playing on this phone.</string>
+    <string name="set_sync">Sync</string>
+    <string name="set_wifi_only">Wi-Fi only</string>
+    <string name="set_wifi_only_text">Always on. Nothing goes over mobile data: offbeat\'s address is only home on your own Wi-Fi.</string>
+    <string name="set_sync_lyrics">Sync lyrics</string>
+    <string name="set_sync_lyrics_text">Bring each song\'s lyrics with it.</string>
+    <string name="set_sync_defaults">What to sync</string>
+    <string name="set_sync_defaults_text">Start again with only Liked songs ticked.</string>
+    <string name="set_sync_defaults_done">Only Liked songs are ticked now.</string>
+    <string name="reset">Reset</string>
+    <string name="set_player">Player</string>
+    <string name="set_gapless">Gapless</string>
+    <string name="set_gapless_text">The next song starts the moment this one ends.</string>
+    <string name="set_resume">Resume where you left off</string>
+    <string name="set_resume_text">The queue and the place in the song come back when the app opens.</string>
+    <string name="set_computer">Paired computer</string>
+    <string name="set_not_paired">Not paired</string>
+    <string name="set_not_paired_text">Pair on the Remote or Sync tab.</string>
+    <string name="set_notifications">Notifications</string>
+    <string name="set_notifications_text">What plays and how sync is going</string>
+    <string name="set_storage">Storage</string>
+    <string name="set_lyrics_cache">Lyrics</string>
+    <string name="set_lyrics_cleared">Lyrics cleared. The next sync brings them back.</string>
+    <string name="set_index">Song index, history and queue</string>
+    <string name="set_about">About</string>
+    <string name="version">Version %1$s</string>
+    <string name="privacy">Privacy</string>
+    <string name="privacy_text">No account, no analytics, no internet. The app talks only to offbeat on your own Wi-Fi.</string>
+    <string name="licences">Open-source licences</string>
+    <string name="licences_short">offbeat is MIT. The libraries inside are Apache 2.0.</string>
+    <string name="licences_text">offbeat: MIT licence, copyright 2026 udaykiriti.\n\nKotlin standard library and kotlinx.coroutines: Apache License 2.0, JetBrains.\n\nAndroidX Activity, Lifecycle and Jetpack Compose (UI, Foundation, Animation, Material 3, Material icons) and the AndroidX libraries they use: Apache License 2.0, The Android Open Source Project.\n\nThe Apache License 2.0 is at apache.org/licenses/LICENSE-2.0.</string>
+    <string name="show">Show</string>
+    <string name="close">Close</string>
+</resources>

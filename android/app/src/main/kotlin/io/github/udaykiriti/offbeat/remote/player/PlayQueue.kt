@@ -13,6 +13,8 @@ class PlayQueue<T>(private val random: Random = Random.Default) {
     var repeat = Repeat.OFF
 
     val current: T? get() = order.getOrNull(pos)?.let { items[it] }
+    /** The current song's place in [items]; -1 when there is none. */
+    val currentIndex: Int get() = order.getOrNull(pos) ?: -1
 
     fun set(list: List<T>, start: Int) {
         items = list

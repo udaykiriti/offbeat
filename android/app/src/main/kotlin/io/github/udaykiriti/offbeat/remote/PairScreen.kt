@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,8 +53,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -166,10 +171,11 @@ fun PairFlow(onPaired: () -> Unit, onCancel: () -> Unit) {
     // Saved, so turning the phone keeps the step and the code typed so far.
     var manual by rememberSaveable { mutableStateOf(false) }
     var target by rememberSaveable(stateSaver = targetSaver) { mutableStateOf<Target?>(null) }
-    var status by rememberSaveable { mutableStateOf("") }
+    var status by rememberSaveable { mutableStateOf("") }  // already in words, from the resources
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
+    val res = LocalResources.current
 
     BackHandler {
         status = ""
@@ -187,17 +193,17 @@ fun PairFlow(onPaired: () -> Unit, onCancel: () -> Unit) {
         scope.launch {
             io { Client(url).hello() }.onSuccess {
                 if (it.optString("app") == "offbeat" && it.optInt("api") == 1) {
-                    target = Target(url, address, name.ifEmpty { "offbeat ${it.optString("version")}" })
+                    target = Target(url, address, name.ifEmpty { res.getString(R.string.offbeat_version, it.optString("version")) })
                     status = ""
-                } else status = "That is not offbeat, or a version this app does not know."
-            }.onFailure { status = "No answer from $address: ${it.message}" }
+                } else status = res.getString(R.string.pair_not_offbeat)
+            }.onFailure { status = res.getString(R.string.pair_no_answer, address, res.getString(problemOf(it).words())) }
             busy = false
         }
     }
 
     val t = target
     Screen(
-        title = if (t != null) "Enter the code" else "Pair with offbeat",
+        title = stringResource(if (t != null) R.string.code_title else R.string.pair_title_short),
         back = { status = ""; if (t != null) target = null else if (manual) manual = false else onCancel() },
     ) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -207,11 +213,14 @@ fun PairFlow(onPaired: () -> Unit, onCancel: () -> Unit) {
                     busy = true
                     status = ""
                     scope.launch {
-                        io { Client(t.url).pair(code, Build.MODEL ?: "Android phone") }.onSuccess {
-                            val prefs = ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
+                        val prefs = ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
+                        io {
+                            val r = Client(t.url).pair(code, Build.MODEL ?: res.getString(R.string.android_phone))
                             // Another computer's library has other song ids: its sync index, lists and lyrics would mislabel plays and likes.
                             val before = prefs.getString("host", null)
-                            if (before != null && before != it.optString("host_name")) forgetLibrary(ctx)
+                            if (before != null && before != r.optString("host_name")) forgetLibrary(ctx)
+                            r
+                        }.onSuccess {
                             prefs.edit()
                                 .putString("address", t.address)
                                 .putString("token", it.getString("token"))
@@ -220,9 +229,9 @@ fun PairFlow(onPaired: () -> Unit, onCancel: () -> Unit) {
                             onPaired()
                         }.onFailure {
                             status = when ((it as? ApiException)?.status) {
-                                401, 400 -> "Wrong code. Check the code offbeat shows."
-                                429 -> "Too many wrong codes. Wait a minute and try again."
-                                else -> "Pairing failed: ${it.message}"
+                                401, 400 -> res.getString(R.string.pair_wrong_code)
+                                429 -> res.getString(R.string.pair_too_many)
+                                else -> res.getString(R.string.pair_failed, res.getString(problemOf(it).words()))
                             }
                         }
                         busy = false
@@ -230,8 +239,7 @@ fun PairFlow(onPaired: () -> Unit, onCancel: () -> Unit) {
                 }
                 manual -> ManualStep(busy) { address ->
                     val url = baseUrlFor(address)
-                    if (url == null) status = "Type the address offbeat shows, like 192.168.1.20:8642. " +
-                        "Only home network addresses work (10.x, 172.16-31.x, 192.168.x)."
+                    if (url == null) status = res.getString(R.string.pair_bad_address)
                     else check(url, address.trim(), "")
                 }
                 else -> FindStep(busy, onManual = { status = ""; manual = true }) { f ->
@@ -251,16 +259,17 @@ private fun FindStep(busy: Boolean, onManual: () -> Unit, onPick: (Found) -> Uni
     val ctx = LocalContext.current
     var found by remember { mutableStateOf(listOf<Found>()) }
     var waited by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) {
+    var round by remember { mutableIntStateOf(0) }  // Look again starts a new search
+    DisposableEffect(round) {
         val finder = Finder(ctx) { found = it }
         finder.start()
         onDispose { finder.stop() }
     }
-    LaunchedEffect(Unit) { delay(8000); waited = true }
+    LaunchedEffect(round) { waited = false; delay(8000); waited = true }
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-        Text("Looking for offbeat on this Wi-Fi…", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.finding), style = MaterialTheme.typography.titleMedium)
     }
     for (f in found) {
         val usable = f.address != null && !busy
@@ -272,40 +281,38 @@ private fun FindStep(busy: Boolean, onManual: () -> Unit, onPick: (Found) -> Uni
                 supportingContent = {
                     Column {
                         Text(when {
-                            !f.resolved -> "Looking it up…"
-                            f.address == null -> "Not at a home network address, so this app will not use it."
-                            f.version.isNotEmpty() -> "offbeat ${f.version} · ${f.address}"
+                            !f.resolved -> stringResource(R.string.found_resolving)
+                            f.address == null -> stringResource(R.string.found_not_home)
+                            f.version.isNotEmpty() -> stringResource(R.string.found_version, f.version, f.address)
                             else -> f.address
                         })
                         if (f.phone || f.party) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (f.phone) Tag("Phone app on")
-                            if (f.party) Tag("Party mode on")
+                            if (f.phone) Tag(stringResource(R.string.tag_phone))
+                            if (f.party) Tag(stringResource(R.string.tag_party))
                         }
                     }
                 },
             )
         }
     }
-    if (found.isEmpty() && waited) InfoCard(Ic.Computer, "No offbeat found yet",
-        "• The phone and the computer must be on the same Wi-Fi.\n" +
-            "• In offbeat, open Settings and switch on \"Phone app\".\n" +
-            "• Your computer's firewall may block it — see the hint under Phone app in offbeat's Settings.",
-        Modifier.padding(0.dp))
-    Text("When it shows up, tap it, then type the code from \"Pair phone\" in offbeat's Settings.",
-        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    TextButton(onManual) { Text("Enter address instead") }
+    if (found.isEmpty() && waited) InfoCard(Ic.Computer, stringResource(R.string.empty_computer), stringResource(R.string.empty_computer_hints),
+        Modifier.padding(0.dp)) {
+        Button({ round++ }) { Text(stringResource(R.string.look_again)) }
+    }
+    Text(stringResource(R.string.found_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    TextButton(onManual) { Text(stringResource(R.string.enter_address)) }
 }
 
 @Composable
 private fun ManualStep(busy: Boolean, onConnect: (String) -> Unit) {
     val ctx = LocalContext.current
     var address by rememberSaveable { mutableStateOf(ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE).getString("address", "") ?: "") }
-    Text("Type the address shown under \"Phone app\" in offbeat's Settings.", style = MaterialTheme.typography.bodyLarge)
-    OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Address") },
-        placeholder = { Text("192.168.1.20:8642") }, singleLine = true,
+    Text(stringResource(R.string.address_hint), style = MaterialTheme.typography.bodyLarge)
+    OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.address)) },
+        placeholder = { Text(stringResource(R.string.address_example)) }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { if (!busy) onConnect(address) }))
-    Button({ onConnect(address) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Connect") }
+    Button({ onConnect(address) }, Modifier.fillMaxWidth(), enabled = !busy) { Text(stringResource(R.string.connect)) }
 }
 
 @Suppress("DEPRECATION")  // the TextFieldState field has no decorationBox to draw six boxes with
@@ -313,9 +320,11 @@ private fun ManualStep(busy: Boolean, onConnect: (String) -> Unit) {
 private fun CodeStep(t: Target, busy: Boolean, onPair: (String) -> Unit) {
     var code by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
+    val codeLabel = stringResource(R.string.code_label)
+    val typed = pluralStringResource(R.plurals.code_typed, code.length, code.length)
     LaunchedEffect(Unit) { focus.requestFocus() }
     Text(t.name, style = MaterialTheme.typography.titleLarge)
-    Text("In offbeat, open Settings and press \"Pair phone\". Type the 6-digit code it shows.",
+    Text(stringResource(R.string.code_hint),
         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     BasicTextField(
         value = code,
@@ -323,7 +332,10 @@ private fun CodeStep(t: Target, busy: Boolean, onPair: (String) -> Unit) {
             code = it.filter(Char::isDigit).take(6)
             if (code.length == 6 && !busy) onPair(code)
         },
-        modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "6-digit code" },
+        modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics {
+            contentDescription = codeLabel
+            stateDescription = typed
+        },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { if (code.length == 6 && !busy) onPair(code) }),
         singleLine = true,
@@ -343,7 +355,7 @@ private fun CodeStep(t: Target, busy: Boolean, onPair: (String) -> Unit) {
             Box(Modifier.alpha(0f).size(1.dp)) { inner() } }  // the field itself stays for the keyboard; the boxes show it
         },
     )
-    Button({ onPair(code) }, Modifier.fillMaxWidth(), enabled = code.length == 6 && !busy) { Text("Pair") }
+    Button({ onPair(code) }, Modifier.fillMaxWidth(), enabled = code.length == 6 && !busy) { Text(stringResource(R.string.pair)) }
 }
 
 @Composable

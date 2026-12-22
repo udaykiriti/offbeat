@@ -23,19 +23,42 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import io.github.udaykiriti.offbeat.remote.MainActivity
+import io.github.udaykiriti.offbeat.remote.R
+
+/** offbeat's id of a song that Wi-Fi sync put here: same MediaStore row, though the volume name in the uri differs. Reads a file. */
+fun offbeatId(ctx: Context, s: Song): Long? {
+    val row = s.uri.lastPathSegment ?: return null
+    // shortcut: on Android 8-9 sync records file paths, so plays there are matched by name and length instead.
+    return SyncIndex.read(SyncIndex.file(ctx)).entries
+        .firstOrNull { (_, at) -> at.startsWith("content://") && android.net.Uri.parse(at).lastPathSegment == row }?.key
+}
 
 // Plays songs on the phone: MediaPlayer pairs joined with setNextMediaPlayer for gapless, audio focus,
 // pause when headphones go, a MediaSession for lock screen and Bluetooth, and one history entry a play.
 class PlayerService : Service() {
     companion object {
         var instance: PlayerService? = null; private set
-        private var pending: Pair<List<Song>, Int>? = null
+        private var pending: ((PlayerService) -> Unit)? = null
 
-        fun play(ctx: Context, songs: List<Song>, start: Int) {
-            instance?.let { return it.play(songs, start) }
-            pending = songs to start
+        private fun run(ctx: Context, what: (PlayerService) -> Unit) {
+            instance?.let { return what(it) }
+            pending = what
             ctx.startForegroundService(Intent(ctx, PlayerService::class.java))
         }
+
+        fun play(ctx: Context, songs: List<Song>, start: Int) = run(ctx) { it.play(songs, start) }
+
+        /** The queue as it was before the app last closed, paused at the saved place (Settings → Resume). */
+        fun restore(ctx: Context, songs: List<Song>, start: Int, saved: SavedQueue) = run(ctx) {
+            if (it.queue.current != null) return@run  // something plays already
+            it.queue.setShuffle(saved.shuffle)
+            it.queue.repeat = saved.repeat
+            it.queue.set(songs, start)
+            it.chosen = false
+            it.open(autoplay = false, at = saved.posMs)
+        }
+
+        fun queueFile(ctx: Context) = java.io.File(ctx.filesDir, "queue.txt")
     }
 
     val queue = PlayQueue<Song>()
@@ -54,6 +77,10 @@ class PlayerService : Service() {
     private var chosen = false
     private var resumeOnGain = false
     private var foreground = false
+    private var ticks = 0
+    // Files (history, the queue, the sync index) are read and written here, never on the main thread.
+    private val disk = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val prefs by lazy { getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
 
     val playing get() = cur?.isPlaying == true
     val positionMs get() = cur?.currentPosition?.toLong() ?: 0
@@ -65,7 +92,10 @@ class PlayerService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
-            cur?.takeIf { it.isPlaying }?.let { counter?.poll(it.currentPosition.toLong()) }
+            cur?.takeIf { it.isPlaying }?.let {
+                counter?.poll(it.currentPosition.toLong())
+                if (++ticks % 10 == 0) save()  // a crash loses at most 10 s of where it was
+            }
             main.postDelayed(this, 1000)
         }
     }
@@ -90,7 +120,7 @@ class PlayerService : Service() {
             isActive = true
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("player", "Playing", NotificationManager.IMPORTANCE_LOW))
+            NotificationChannel("player", getString(R.string.channel_player), NotificationManager.IMPORTANCE_LOW))
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisy, filter, RECEIVER_NOT_EXPORTED) else registerReceiver(noisy, filter)
         main.post(tick)
@@ -104,13 +134,15 @@ class PlayerService : Service() {
             "next" -> skip(true)
             "stop" -> stopAll()
         }
-        pending?.let { pending = null; play(it.first, it.second) }
+        pending?.let { pending = null; it(this) }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         close("stopped")
+        save()
         release()
+        disk.shutdown()  // what is queued still runs
         main.removeCallbacksAndMessages(null)
         unregisterReceiver(noisy)
         session.release()
@@ -161,26 +193,25 @@ class PlayerService : Service() {
     fun setShuffle(on: Boolean) { queue.setShuffle(on); prepareNext(); changed() }
     fun setRepeat(r: PlayQueue.Repeat) { queue.repeat = r; prepareNext(); changed() }
 
-    /** offbeat's id of a song that Wi-Fi sync put here: same MediaStore row, though the volume name in the uri differs. */
-    fun offbeatId(s: Song): Long? {
-        val row = s.uri.lastPathSegment ?: return null
-        // shortcut: on Android 8-9 sync records file paths, so plays there are matched by name and length instead.
-        return SyncIndex.read(SyncIndex.file(this)).entries
-            .firstOrNull { (_, at) -> at.startsWith("content://") && android.net.Uri.parse(at).lastPathSegment == row }?.key
-    }
+    /** offbeat's id of a song that Wi-Fi sync put here: same MediaStore row, though the volume name in the uri differs. Reads a file. */
+    fun offbeatId(s: Song): Long? = offbeatId(this, s)
 
     fun toggleLike() {
         val s = queue.current ?: return
         val liked = !likes.has(s)
         likes.set(s, liked)
-        HistoryFile(this).add(PlayEvent(id = offbeatId(s), title = s.title, artist = s.artist, album = s.album,
-            durationMs = s.durationMs, playedAt = System.currentTimeMillis(), msPlayed = 0, end = "stopped",
-            chosen = false, likedChange = if (liked) "like" else "unlike"))
+        val at = System.currentTimeMillis()
+        disk.execute {
+            HistoryFile(this).add(PlayEvent(id = offbeatId(s), title = s.title, artist = s.artist, album = s.album,
+                durationMs = s.durationMs, playedAt = at, msPlayed = 0, end = "stopped",
+                chosen = false, likedChange = if (liked) "like" else "unlike"))
+        }
         changed()
     }
 
     fun stopAll() {
         close("stopped")
+        save()
         release()
         changed()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -188,8 +219,8 @@ class PlayerService : Service() {
         stopSelf()
     }
 
-    // Opens queue.current and starts it; a file that will not open is passed over.
-    private fun open() {
+    // Opens queue.current and starts it (or only loads it, at [at] ms); a file that will not open is passed over.
+    private fun open(autoplay: Boolean = true, at: Long = 0) {
         release()
         var tries = queue.items.size
         while (true) {
@@ -199,7 +230,8 @@ class PlayerService : Service() {
             if (--tries <= 0 || queue.next(user = true) == null) return changed()
         }
         begin()
-        resume()
+        if (at > 0) { cur!!.seekTo(at.toInt()); counter?.seek(at) }
+        if (autoplay) resume() else changed()
         prepareNext()
     }
 
@@ -216,7 +248,9 @@ class PlayerService : Service() {
     private fun prepareNext() {
         val p = cur ?: return
         val old = next
-        next = queue.peekNextItem()?.let(::create)
+        // Settings → Gapless off: the next song opens only when this one ends.
+        next = if (prefs.getString(io.github.udaykiriti.offbeat.remote.Settings.GAPLESS, null) == "false") null
+        else queue.peekNextItem()?.let(::create)
         p.setNextMediaPlayer(next)
         old?.release()  // only once it is no longer cur's next: the song may end while the new one is made
     }
@@ -242,9 +276,21 @@ class PlayerService : Service() {
         counter = null
         cur?.let { if (end != "finished") c.poll(it.currentPosition.toLong()) }
         val s = queue.current ?: return
-        if (c.counts) HistoryFile(this).add(PlayEvent(id = offbeatId(s), title = s.title, artist = s.artist, album = s.album,
-            durationMs = s.durationMs, playedAt = c.startedAt, msPlayed = c.heardMs, end = end, chosen = chosen,
-            likedChange = null))
+        val chose = chosen
+        if (c.counts) disk.execute {
+            HistoryFile(this).add(PlayEvent(id = offbeatId(s), title = s.title, artist = s.artist, album = s.album,
+                durationMs = s.durationMs, playedAt = c.startedAt, msPlayed = c.heardMs, end = end, chosen = chose,
+                likedChange = null))
+        }
+    }
+
+    // The queue and the place in it, for Resume after a crash or a restart.
+    private fun save() {
+        val i = queue.currentIndex
+        if (i < 0) return
+        val q = SavedQueue(queue.items.map { it.id }, i, positionMs, queue.shuffle, queue.repeat)
+        val f = queueFile(this)
+        if (!disk.isShutdown) disk.execute { runCatching { q.write(f) } }
     }
 
     private fun release() {
@@ -278,6 +324,7 @@ class PlayerService : Service() {
             .setState(if (playing) PlaybackState.STATE_PLAYING else if (cur != null) PlaybackState.STATE_PAUSED
                 else PlaybackState.STATE_STOPPED, positionMs, if (playing) 1f else 0f).build())
         if (foreground) goForeground()  // updates the notification; media ones need no POST_NOTIFICATIONS
+        if (cur != null) save()
         listener?.invoke()
     }
 
@@ -290,14 +337,14 @@ class PlayerService : Service() {
         val s = queue.current
         return Notification.Builder(this, "player")
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(s?.title ?: "offbeat")
+            .setContentTitle(s?.title ?: getString(R.string.app_name))
             .setContentText(s?.artist ?: "")
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(playing)
-            .addAction(action(android.R.drawable.ic_media_previous, "Previous", "prev"))
-            .addAction(if (playing) action(android.R.drawable.ic_media_pause, "Pause", "toggle")
-                else action(android.R.drawable.ic_media_play, "Play", "toggle"))
-            .addAction(action(android.R.drawable.ic_media_next, "Next", "next"))
+            .addAction(action(android.R.drawable.ic_media_previous, getString(R.string.previous), "prev"))
+            .addAction(if (playing) action(android.R.drawable.ic_media_pause, getString(R.string.pause), "toggle")
+                else action(android.R.drawable.ic_media_play, getString(R.string.play), "toggle"))
+            .addAction(action(android.R.drawable.ic_media_next, getString(R.string.next), "next"))
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
             .build()
     }

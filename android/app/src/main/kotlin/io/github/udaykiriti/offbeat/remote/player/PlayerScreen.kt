@@ -49,7 +49,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -74,11 +73,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import io.github.udaykiriti.offbeat.remote.Cover
+import io.github.udaykiriti.offbeat.remote.Covers
+import io.github.udaykiriti.offbeat.remote.EmptyState
 import io.github.udaykiriti.offbeat.remote.Ic
 import io.github.udaykiriti.offbeat.remote.InfoCard
+import io.github.udaykiriti.offbeat.remote.LocalFaint
+import io.github.udaykiriti.offbeat.remote.LocalMotion
 import io.github.udaykiriti.offbeat.remote.NowPlaying
+import io.github.udaykiriti.offbeat.remote.PlaceholderRows
+import io.github.udaykiriti.offbeat.remote.PlayPauseIcon
+import io.github.udaykiriti.offbeat.remote.R
 import io.github.udaykiriti.offbeat.remote.Screen
+import io.github.udaykiriti.offbeat.remote.Space
+import io.github.udaykiriti.offbeat.remote.ToggleButton
 import io.github.udaykiriti.offbeat.remote.io
 import io.github.udaykiriti.offbeat.remote.lyricsFile
 import io.github.udaykiriti.offbeat.remote.rememberCover
@@ -98,7 +114,7 @@ data class Snap(
     }
 }
 
-private val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+val musicPermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
 
 private fun thumbnail(ctx: Context, s: Song, px: Int): Bitmap? =
     if (Build.VERSION.SDK_INT >= 29) try {
@@ -122,36 +138,48 @@ private fun thumbnail(ctx: Context, s: Song, px: Int): Bitmap? =
         }
     }
 
+private fun coverKey(s: Song, px: Int) = "l${s.id}:$px"
+
+/** The song's cover at 24 × 24, as docs/themes.md "Cover colours" reads it; null without one. Blocking. */
+fun coverPixels(ctx: Context, s: Song): IntArray? {
+    val b = Covers.get(coverKey(s, 144)) { thumbnail(ctx, s, 144) } ?: return null
+    val soft = if (b.config == Bitmap.Config.HARDWARE) b.copy(Bitmap.Config.ARGB_8888, false) else b
+    val small = Bitmap.createScaledBitmap(soft, 24, 24, true)
+    return IntArray(24 * 24).also { small.getPixels(it, 0, 24, 0, 0, 24, 24) }
+}
+
 @Composable
 fun SongCover(song: Song?, px: Int, modifier: Modifier, corner: androidx.compose.ui.unit.Dp = 8.dp) {
     val ctx = LocalContext.current
-    Cover(rememberCover(song?.let { "l${it.id}:$px" }) { thumbnail(ctx, song!!, px) }, modifier, corner)
+    Cover(rememberCover(song?.let { coverKey(it, px) }) { thumbnail(ctx, song!!, px) }, modifier, corner)
 }
 
 private fun subtitle(s: Song) = listOf(s.artist, s.album).filter(String::isNotEmpty).joinToString(" · ")
 
-private val tabs = listOf("Songs", "Albums", "Artists", "Playlists", "Liked")
+private enum class Shelf(val label: Int) {
+    SONGS(R.string.shelf_songs), ALBUMS(R.string.shelf_albums), ARTISTS(R.string.shelf_artists),
+    PLAYLISTS(R.string.shelf_playlists), LIKED(R.string.shelf_liked)
+}
 
 /** Feature 13: the music under Music/ on this phone, played here. */
 @Composable
 fun PlayerScreen(snap: Snap) {
     val ctx = LocalContext.current
-    fun allowed() = ctx.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    fun allowed() = ctx.checkSelfPermission(musicPermission) == PackageManager.PERMISSION_GRANTED
     var granted by remember { mutableStateOf(allowed()) }
     var refused by rememberSaveable { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; refused = !it }
     LifecycleResumeEffect(Unit) { granted = allowed(); onPauseOrDispose {} }  // back from the app's settings
     if (!granted) {
-        Screen("On this phone") {
-            InfoCard(Ic.Note, "Play the music on this phone",
-                "offbeat plays the music in the Music folder on this phone. To list it, Android asks you to allow access to " +
-                    "music and audio. The app only reads it: it never changes or deletes a file." +
+        Screen(stringResource(R.string.player_title)) {
+            InfoCard(Ic.Note, stringResource(R.string.music_access_title),
+                stringResource(R.string.music_access_why) +
                     // Android stops showing its question after it was refused twice; then only Settings can allow it.
-                    if (refused) "\n\nIf Android does not ask, allow \"Music and audio\" in this app's settings." else "") {
+                    if (refused) "\n\n" + stringResource(R.string.music_access_refused) else "") {
                 if (refused) TextButton({
                     ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
-                }) { Text("Open settings") }
-                Button({ ask.launch(permission) }) { Text("Allow access to music") }
+                }) { Text(stringResource(R.string.open_settings)) }
+                Button({ ask.launch(musicPermission) }) { Text(stringResource(R.string.music_access_allow)) }
             }
         }
         return
@@ -159,46 +187,50 @@ fun PlayerScreen(snap: Snap) {
 
     var songs by remember { mutableStateOf<List<Song>?>(null) }
     var playlists by remember { mutableStateOf(listOf<Playlist>()) }
-    var error by remember { mutableStateOf("") }
-    var tab by rememberSaveable { mutableStateOf(tabs[0]) }
+    var failed by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(Shelf.SONGS) }
     var open by remember { mutableStateOf<Pair<String, List<Song>>?>(null) }  // an album, artist or playlist
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reload) {
+        failed = false
         io { Library.songs(ctx).let { it to Library.playlists(ctx, it) } }
             .onSuccess { (s, p) -> songs = s; playlists = p }
-            .onFailure { error = "Could not read Music: ${it.message}" }
+            .onFailure { failed = true }
     }
+    val unknown = stringResource(R.string.unknown)
 
     val o = open
     if (o != null) {
         BackHandler { open = null }
-        Screen(o.first.ifEmpty { "Unknown" }, back = { open = null }) { SongList(o.second, snap.song?.id, header = true) }
+        Screen(o.first.ifEmpty { unknown }, back = { open = null }) { SongList(o.second, snap.song?.id, header = true) }
         return
     }
-    Screen("On this phone") {
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(tabs) { t -> FilterChip(t == tab, { tab = t }, { Text(t) }) }
+    Screen(stringResource(R.string.player_title)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = Space.m), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            items(Shelf.entries) { t -> FilterChip(t == tab, { tab = t }, { Text(stringResource(t.label)) }) }
         }
         val all = songs
         when {
-            error.isNotEmpty() -> Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-            all == null -> Row(Modifier.fillMaxWidth().padding(32.dp), Arrangement.Center) { CircularProgressIndicator() }
-            all.isEmpty() -> InfoCard(Ic.Note, "No music yet", "There is no music in the Music folder. Copy some there, or use Sync.")
-            tab == "Songs" -> SongList(all, snap.song?.id)
-            tab == "Liked" -> {
+            failed -> EmptyState(Ic.Note, stringResource(R.string.music_unreadable), action = stringResource(R.string.retry)) { reload++ }
+            all == null -> PlaceholderRows()
+            all.isEmpty() -> EmptyState(Ic.Note, stringResource(R.string.empty_music), action = stringResource(R.string.reload)) { reload++ }
+            tab == Shelf.SONGS -> SongList(all, snap.song?.id)
+            tab == Shelf.LIKED -> {
                 val likes = remember { Likes(ctx) }
                 val liked = remember(all, snap.song) { all.filter(likes::has) }
-                if (liked.isEmpty()) InfoCard(Icons.Filled.FavoriteBorder, "No liked songs", "Tap the heart while a song plays. Hearts from offbeat come with Wi-Fi sync.")
+                if (liked.isEmpty()) EmptyState(Icons.Filled.FavoriteBorder, stringResource(R.string.empty_liked),
+                    action = stringResource(R.string.shelf_songs)) { tab = Shelf.SONGS }
                 else SongList(liked, snap.song?.id)
             }
-            tab == "Albums" -> {
+            tab == Shelf.ALBUMS -> {
                 val albums = remember(all) { all.groupBy { it.album to it.artist }.entries.sortedBy { it.key.first.lowercase() } }
-                LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(16.dp),
+                LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(Space.m),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(albums) { _, (key, list) ->
-                        ElevatedCard(onClick = { open = key.first to list }) {
+                    itemsIndexed(albums, key = { _, e -> e.key.toString() }) { _, (key, list) ->
+                        ElevatedCard(onClick = { open = key.first to list }, modifier = Modifier.animateItem()) {
                             SongCover(list.first(), 384, Modifier.fillMaxWidth().aspectRatio(1f), 12.dp)
                             Column(Modifier.padding(12.dp)) {
-                                Text(key.first.ifEmpty { "Unknown" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(key.first.ifEmpty { unknown }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(key.second, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -207,22 +239,23 @@ fun PlayerScreen(snap: Snap) {
                 }
             }
             else -> {
+                val artists = tab == Shelf.ARTISTS
                 val groups = remember(all, playlists, tab) {
-                    if (tab == "Artists") all.groupBy { it.artist }.map { (k, v) -> k to v }.sortedBy { it.first.lowercase() }
+                    if (artists) all.groupBy { it.artist }.map { (k, v) -> k to v }.sortedBy { it.first.lowercase() }
                     else playlists.map { it.name to it.songs }.sortedBy { it.first.lowercase() }
                 }
-                if (groups.isEmpty()) InfoCard(Ic.QueueMusic, "No playlists", "Wi-Fi sync brings offbeat's playlists; .m3u8 files in Music/ show here too.")
+                if (groups.isEmpty()) EmptyState(Ic.QueueMusic, stringResource(R.string.empty_playlists))
                 LazyColumn {
                     items(groups) { g ->
                         ListItem(
-                            modifier = Modifier.clickable { open = g },
-                            headlineContent = { Text(g.first.ifEmpty { "Unknown" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.animateItem().clickable { open = g },
+                            headlineContent = { Text(g.first.ifEmpty { unknown }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingContent = {
                                 Surface(Modifier.size(48.dp), CircleShape, MaterialTheme.colorScheme.secondaryContainer) {
-                                    Icon(if (tab == "Artists") Icons.Filled.Person else Ic.QueueMusic, null, Modifier.padding(12.dp))
+                                    Icon(if (artists) Icons.Filled.Person else Ic.QueueMusic, null, Modifier.padding(12.dp))
                                 }
                             },
-                            supportingContent = { Text("${g.second.size} songs") },
+                            supportingContent = { Text(pluralStringResource(R.plurals.songs, g.second.size, g.second.size)) },
                         )
                     }
                 }
@@ -236,15 +269,15 @@ private fun SongList(list: List<Song>, playingId: Long?, header: Boolean = false
     val ctx = LocalContext.current
     LazyColumn {
         if (header) item {
-            Button({ PlayerService.play(ctx, list, 0) }, Modifier.padding(16.dp), enabled = list.isNotEmpty()) {
+            Button({ PlayerService.play(ctx, list, 0) }, Modifier.padding(Space.m), enabled = list.isNotEmpty()) {
                 Icon(Icons.Filled.PlayArrow, null)
-                Text("Play all")
+                Text(stringResource(R.string.play_all))
             }
         }
-        itemsIndexed(list) { i, s ->
+        itemsIndexed(list, key = { i, s -> "$i-${s.id}" }) { i, s ->  // a playlist may hold a song twice
             val current = playingId == s.id
             ListItem(
-                modifier = Modifier.clickable { PlayerService.play(ctx, list, i) },
+                modifier = Modifier.animateItem().clickable { PlayerService.play(ctx, list, i) },
                 leadingContent = { SongCover(s, 144, Modifier.size(48.dp)) },
                 headlineContent = {
                     Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -257,42 +290,47 @@ private fun SongList(list: List<Song>, playingId: Long?, header: Boolean = false
     }
 }
 
-/** Above the bottom bar while a song is loaded; a tap opens the full player. */
+/** Above the bottom bar while a song is loaded; a tap opens the full player, whose cover grows out of this one's. */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun MiniPlayer(snap: Snap, onOpen: () -> Unit) {
+fun MiniPlayer(snap: Snap, shared: SharedTransitionScope, visible: AnimatedVisibilityScope, onOpen: () -> Unit) {
     val s = snap.song ?: return
-    Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open the player", onClick = onOpen)) {
-        Column {
-            LinearProgressIndicator({ if (snap.durMs > 0) snap.posMs.toFloat() / snap.durMs else 0f }, Modifier.fillMaxWidth().height(2.dp))
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                SongCover(s, 144, Modifier.size(44.dp))
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (s.artist.isNotEmpty()) Text(s.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    with(shared) {
+        Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()
+            .sharedBounds(rememberSharedContentState("player"), visible)
+            .clickable(onClickLabel = stringResource(R.string.open_player), onClick = onOpen)) {
+            Column {
+                LinearProgressIndicator({ if (snap.durMs > 0) snap.posMs.toFloat() / snap.durMs else 0f }, Modifier.fillMaxWidth().height(2.dp))
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SongCover(s, 144, Modifier.size(44.dp).sharedElement(rememberSharedContentState("cover"), visible))
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (s.artist.isNotEmpty()) Text(s.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton({ PlayerService.instance?.toggle() }) { PlayPauseIcon(snap.playing) }
+                    IconButton({ PlayerService.instance?.skip(true) }) { Icon(Ic.Next, stringResource(R.string.next)) }
                 }
-                IconButton({ PlayerService.instance?.toggle() }) {
-                    Icon(if (snap.playing) Ic.Pause else Icons.Filled.PlayArrow, if (snap.playing) "Pause" else "Play")
-                }
-                IconButton({ PlayerService.instance?.skip(true) }) { Icon(Ic.Next, "Next") }
             }
         }
     }
 }
 
 /** The full player for this phone: the Remote's design plus the heart and lyrics. */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun PhoneNowPlaying(snap: Snap, onClose: () -> Unit) {
+fun PhoneNowPlaying(snap: Snap, shared: SharedTransitionScope, visible: AnimatedVisibilityScope, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val audio = remember { ctx.getSystemService(AudioManager::class.java) }
     val likes = remember { Likes(ctx) }
+    val haptic = LocalHapticFeedback.current
     val s = snap.song
     var liked by remember(s) { mutableStateOf(s != null && likes.has(s)) }
     var lyricsOn by rememberSaveable { mutableStateOf(false) }
     val lyrics by produceState<Lrc?>(null, s) {
         value = s?.let { song ->
             io {
-                val f = PlayerService.instance?.offbeatId(song)?.let { lyricsFile(File(ctx.filesDir, "lyrics"), it) }
+                val f = offbeatId(ctx, song)?.let { lyricsFile(File(ctx.filesDir, "lyrics"), it) }
                 f?.readText()?.let { if (f.extension == "lrc") Lrc.parse(it) else Lrc.plain(it) }
             }.getOrNull()
         }
@@ -301,37 +339,42 @@ fun PhoneNowPlaying(snap: Snap, onClose: () -> Unit) {
     fun svc(f: (PlayerService) -> Unit) { PlayerService.instance?.let(f) }
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
 
-    Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState())) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Close the player") }
-                Text("Playing on this phone", style = MaterialTheme.typography.titleMedium)
-            }
-            NowPlaying(
-                cover = { m ->
-                    if (lyricsOn) Lyrics(lyrics, snap.posMs, m) { ms -> svc { it.seek(ms) } }
-                    else SongCover(s, 1024, m, 24.dp)
-                },
-                title = s?.title ?: "Nothing playing", subtitle = s?.let(::subtitle) ?: "",
-                posMs = snap.posMs, durMs = snap.durMs, playing = snap.playing,
-                shuffle = snap.shuffle, repeat = snap.repeat.name.lowercase(),
-                volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max.coerceAtLeast(1),
-                onSeek = { ms -> svc { it.seek(ms) } }, onToggle = { svc { it.toggle() } },
-                onPrev = { svc { it.skip(false) } }, onNext = { svc { it.skip(true) } },
-                onShuffle = { svc { it.setShuffle(!it.queue.shuffle) } },
-                onRepeat = { svc { it.setRepeat(PlayQueue.Repeat.entries[(it.queue.repeat.ordinal + 1) % 3]) } },
-                onVolume = { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (it * max).roundToInt(), 0) },
-            ) {
-                IconButton({ svc { it.toggleLike() }; liked = !liked }, enabled = s != null) {
-                    Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (liked) "Unlike" else "Like",
-                        tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+    with(shared) {
+        Surface(Modifier.fillMaxSize().sharedBounds(rememberSharedContentState("player"), visible)) {
+            Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.close_player)) }
+                    Text(stringResource(R.string.playing_here), style = MaterialTheme.typography.titleMedium)
                 }
-                IconButton({ lyricsOn = !lyricsOn }) {
-                    Icon(Ic.Lyrics, if (lyricsOn) "Hide lyrics" else "Show lyrics",
-                        tint = if (lyricsOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                NowPlaying(
+                    cover = { m ->
+                        if (lyricsOn) Lyrics(lyrics, snap.posMs, m) { ms -> svc { it.seek(ms) } }
+                        else SongCover(s, 1024, m.sharedElement(rememberSharedContentState("cover"), visible), 24.dp)
+                    },
+                    title = s?.title ?: stringResource(R.string.nothing_playing), subtitle = s?.let(::subtitle) ?: "",
+                    posMs = snap.posMs, durMs = snap.durMs, playing = snap.playing,
+                    shuffle = snap.shuffle, repeat = snap.repeat.name.lowercase(),
+                    volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max.coerceAtLeast(1),
+                    onSeek = { ms -> svc { it.seek(ms) } }, onToggle = { svc { it.toggle() } },
+                    onPrev = { svc { it.skip(false) } }, onNext = { svc { it.skip(true) } },
+                    onShuffle = { svc { it.setShuffle(!it.queue.shuffle) } },
+                    onRepeat = { svc { it.setRepeat(PlayQueue.Repeat.entries[(it.queue.repeat.ordinal + 1) % 3]) } },
+                    onVolume = { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (it * max).roundToInt(), 0) },
+                ) {
+                    IconButton({
+                        haptic.performHapticFeedback(if (liked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
+                        svc { it.toggleLike() }; liked = !liked
+                    }, enabled = s != null) {
+                        Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, stringResource(if (liked) R.string.unlike else R.string.like),
+                            tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    ToggleButton(lyricsOn, { lyricsOn = !lyricsOn }) {
+                        Icon(Ic.Lyrics, stringResource(if (lyricsOn) R.string.hide_lyrics else R.string.show_lyrics),
+                            tint = if (lyricsOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
+                Spacer(Modifier.height(Space.l))
             }
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -341,14 +384,15 @@ fun PhoneNowPlaying(snap: Snap, onClose: () -> Unit) {
 private fun Lyrics(lrc: Lrc?, posMs: Long, modifier: Modifier, onSeek: (Long) -> Unit) {
     Surface(modifier, shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         if (lrc == null || lrc.lines.isEmpty()) {
-            Text("No lyrics. Wi-Fi sync brings the lyrics offbeat has for the songs it copies.", Modifier.padding(24.dp),
-                textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            EmptyState(Ic.Lyrics, stringResource(R.string.empty_lyrics))
             return@Surface
         }
         val at = lrc.lineAt(posMs)
         val list = rememberLazyListState()
-        LaunchedEffect(at) { if (at >= 0) list.animateScrollToItem(maxOf(0, at - 2)) }
-        LazyColumn(state = list, contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val motion = LocalMotion.current
+        LaunchedEffect(at) { if (at >= 0) maxOf(0, at - 2).let { if (motion) list.animateScrollToItem(it) else list.scrollToItem(it) } }
+        val faint = LocalFaint.current
+        LazyColumn(state = list, contentPadding = PaddingValues(Space.l), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(lrc.lines) { i, line ->
                 val now = i == at
                 Text(line.text.ifEmpty { "♪" },
@@ -356,7 +400,7 @@ private fun Lyrics(lrc: Lrc?, posMs: Long, modifier: Modifier, onSeek: (Long) ->
                     style = if (lrc.timed) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
                     fontWeight = if (now) FontWeight.Bold else null,
                     color = if (now) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (lrc.timed) 0.7f else 1f))
+                    else if (lrc.timed) faint else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

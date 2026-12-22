@@ -149,7 +149,7 @@ class Client(private val baseUrl: String, var token: String? = null) {
         JSONObject(String(fetch(method, path, body?.toString(), limit), Charsets.UTF_8))
 
     private fun open(method: String, path: String): HttpURLConnection {
-        if (!onHomeNetwork()) throw IOException("not on Wi-Fi")
+        if (!onHomeNetwork()) throw OffWifiException()
         val c = URL(baseUrl + path).openConnection() as HttpURLConnection
         c.requestMethod = method
         c.connectTimeout = 3000

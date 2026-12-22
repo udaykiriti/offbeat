@@ -54,7 +54,7 @@ class HistorySender(private val baseUrl: String, private val token: String, priv
     }
 
     private fun post(batch: List<PlayEvent>): Boolean = try {
-        if (!io.github.udaykiriti.offbeat.remote.onHomeNetwork()) throw java.io.IOException("not on Wi-Fi")
+        if (!io.github.udaykiriti.offbeat.remote.onHomeNetwork()) throw io.github.udaykiriti.offbeat.remote.OffWifiException()
         val c = URL("$baseUrl/api/history").openConnection() as HttpURLConnection
         c.connectTimeout = 5000; c.readTimeout = 15000
         c.instanceFollowRedirects = false  // a redirect must not carry the token, or the entries, elsewhere
