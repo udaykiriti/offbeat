@@ -136,7 +136,8 @@ count as similar. Finished songs, likes and quick skips add up to a taste score,
 fade. Every list balances the two with variety, so that one artist does not take over.
 
 Streaming services also compare you with millions of other listeners. offbeat cannot, because nothing leaves
-your computer.
+your computer; instead it learns which of your songs you play together in one sitting. The methods and where
+they come from are in [docs/algorithms.md](docs/algorithms.md).
 
 Everything it learns is in one file, `~/.local/share/offbeat/offbeat.db`. Delete it to start afresh; your
 playlists, their images and your likes are in there too.

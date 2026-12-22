@@ -236,3 +236,19 @@ offbeat work as before. Tests: `ctest` (a fuzz loop of 300 broken requests, long
 304s, SHA-256, deleted and empty songs, clock skew, guessing from many addresses, 63-byte names), `./gradlew
 testDebugUnitTest` (resume after a cut and in the next run, damaged bytes, backoff, one connection for many calls,
 the catalog's 304, finding the computer again), `python3 android/tools/fake_offbeat.py --self-test`.
+
+## Smarter shuffle and mixes
+Shuffle spreads each artist's songs evenly through the list, and an album's songs through the artist's, the
+way Spotify described in 2014; on the computer it then smooths the steps in sound as before. Over 2,000 songs
+the closest two songs of one artist are now 0.87 of the even gap, against 0.22 for a plain shuffle. The phone
+shuffles the same way, also for Shuffle all and the Shuffle buttons. Taste fades with a half-life of 30 days
+and keeps a tenth for good; a skip within 30 seconds counts against a song, and playing it again the same day
+counts for it. Songs you play in one sitting are learned as pairs, so radio and autoplay follow your habits as
+well as the sound ("you often play it with …"). Autoplay and the mixes choose between favourites, rarely played
+and new songs with Thompson sampling, from how such picks went before. Even loudness keeps boosts 1 dB under
+full scale, and an album played in order gets one gain for the whole album. Most played on the phone weighs
+plays by how much was heard and lets old ones fade; old `plays.txt` files are read as before. How each of
+these works, and where it comes from, is in `docs/algorithms.md`. Tests: in `recommend` (spread against
+Fisher–Yates, fading and skips, session pairs with and without history, the bandit, 20,000 songs in about a
+tenth of a second each for learning, lists and shuffle), in `app` (album gain and the -1 dB ceiling); `./gradlew
+testDebugUnitTest` (balanced shuffle against a plain one, Most played fading and weighing, old stats files).
