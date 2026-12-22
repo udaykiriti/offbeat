@@ -208,7 +208,11 @@ fun PairFlow(onPaired: () -> Unit, onCancel: () -> Unit) {
                     status = ""
                     scope.launch {
                         io { Client(t.url).pair(code, Build.MODEL ?: "Android phone") }.onSuccess {
-                            ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE).edit()
+                            val prefs = ctx.getSharedPreferences("offbeat", Context.MODE_PRIVATE)
+                            // Another computer's library has other song ids: its sync index, lists and lyrics would mislabel plays and likes.
+                            val before = prefs.getString("host", null)
+                            if (before != null && before != it.optString("host_name")) forgetLibrary(ctx)
+                            prefs.edit()
                                 .putString("address", t.address)
                                 .putString("token", it.getString("token"))
                                 .putString("host", it.optString("host_name"))
@@ -347,4 +351,11 @@ private fun Tag(text: String) {
     androidx.compose.material3.Surface(Modifier.padding(top = 6.dp), RoundedCornerShape(8.dp), MaterialTheme.colorScheme.secondaryContainer) {
         Text(text, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium)
     }
+}
+
+/** Drops what belongs to one offbeat library: the song index, the synced lists and the lyrics. */
+fun forgetLibrary(ctx: Context) {
+    SyncIndex.file(ctx).delete()
+    SyncIndex.listsFile(ctx).delete()
+    java.io.File(ctx.filesDir, "lyrics").deleteRecursively()
 }
