@@ -9,6 +9,7 @@
 
 #include "app/controller.h"
 #include "app/lists.h"
+#include "app/sleep.h"
 
 namespace offbeat {
 
@@ -59,6 +60,7 @@ public:
     void show_page(bool queue, bool lyrics);  // marks the button of the open page
     void set_volume(int percent);
     int volume() const { return volume_->value(); }
+    SleepTimer& sleep() { return sleep_; }
 
 signals:
     void like_requested(offbeat::TrackId track);
@@ -69,12 +71,15 @@ signals:
 
 private:
     void resizeEvent(QResizeEvent*) override { spectrum_->setVisible(width() > 1080); }  // the song's name needs the room more
+    void show_sleep();
 
     Controller& controller_;
     Shared& shared_;
-    QLabel *cover_, *elapsed_, *total_;
+    SleepTimer sleep_;
+    QLabel *cover_, *elapsed_, *total_, *sleep_left_;
     Elided *title_, *artist_;
-    QToolButton *like_, *shuffle_, *play_, *repeat_, *mute_, *queue_, *lyrics_;
+    QToolButton *like_, *shuffle_, *play_, *repeat_, *mute_, *queue_, *lyrics_, *moon_;
+    QActionGroup* sleep_choices_;
     JumpSlider *seek_, *volume_;
     Spectrum* spectrum_;
     int before_mute_ = 70;

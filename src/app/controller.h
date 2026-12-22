@@ -53,6 +53,7 @@ public:
     void set_autoplay(bool on);
     void set_even_loudness(bool on);                   // from the next song on
     void set_crossfade(double seconds);
+    void set_pause_at_end(bool on);                    // once: the current song ends paused, the next one waits at its start
 
     void poll();                                       // call every 100 ms or so
 
@@ -67,6 +68,7 @@ public:
     Repeat repeat() const { return repeat_; }
     bool shuffle() const { return shuffle_; }
     bool autoplay() const { return autoplay_; }
+    bool pause_at_end() const { return pause_at_end_; }
 
     // Brings a song to about -16 LUFS without clipping.
     static float gain(const Features* f);
@@ -114,7 +116,7 @@ private:
     struct { std::uint64_t token = 0, uid = 0; } next_;
     std::uint64_t uid_ = 0, token_ = 0, seeds_ = 0;
     Repeat repeat_ = Repeat::off;
-    bool shuffle_ = false, autoplay_ = true, even_ = true;
+    bool shuffle_ = false, autoplay_ = true, even_ = true, pause_at_end_ = false;
     double crossfade_ = 0;
     int failures_ = 0;  // in a row
 };

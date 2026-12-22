@@ -185,8 +185,9 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
     const int volume = std::clamp(std::atoi(lib_.setting("volume", "70").c_str()), 0, 100);
     player_.set_volume(static_cast<float>(volume) / 100);
     bar_->set_volume(volume);
+    bar_->sleep().fade = [this](float g) { player_.set_volume(static_cast<float>(bar_->volume()) / 100 * g); };
     connect(bar_, &PlayerBar::volume_changed, this, [this](int v) {
-        player_.set_volume(static_cast<float>(v) / 100);
+        player_.set_volume(static_cast<float>(v) / 100 * bar_->sleep().gain());
         emit volume_changed(v);
     });
     party_.volume = [this] { return bar_->volume() / 100.0; };

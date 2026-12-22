@@ -111,6 +111,13 @@ void draw_icon(QPainter& p, Icon icon, const QColor& c) {  // on a 24 x 24 grid
         line({{8, 9}, {16, 9}});
         line({{8, 12.7}, {13, 12.7}});
         break;
+    case Icon::moon: {  // a crescent: a disc with a smaller one taken out at the top right
+        QPainterPath disc, bite;
+        disc.addEllipse(QPointF(12, 12), 8, 8);
+        bite.addEllipse(QPointF(16.5, 8), 7, 7);
+        p.drawPath(disc.subtracted(bite));
+        break;
+    }
     }
 }
 

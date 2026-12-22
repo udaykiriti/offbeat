@@ -218,6 +218,13 @@ void Controller::set_crossfade(double seconds) {
     player_.set_crossfade(seconds);
 }
 
+void Controller::set_pause_at_end(bool on) {
+    pause_at_end_ = on;
+    next_ = {};
+    prepare_next();
+    emit state_changed();
+}
+
 // Adds songs that go with the last ones. False when there is nothing to add.
 bool Controller::extend() {
     const auto& r = catalog_.now().recommender;
@@ -248,7 +255,7 @@ int Controller::following(bool by_user) {
 
 void Controller::prepare_next() {
     if (!playing_.token) return;
-    const int i = following(false);
+    const int i = pause_at_end_ ? -1 : following(false);  // no next song: it would start (or fade in) by itself
     if (i < 0) {
         player_.clear_next();
         next_ = {};
@@ -313,6 +320,7 @@ void Controller::close(PlayEnd end) {
 }
 
 void Controller::end_of_queue() {
+    pause_at_end_ = false;  // nothing left to wait at
     player_.stop();
     next_ = {};
     emit state_changed();
@@ -414,8 +422,16 @@ void Controller::poll() {
     }
     // Over, and the player has not gone on by itself.
     if (ended && !playing_.token && !(next_.token && player_.current() == next_.token)) {
-        if (const int i = following(false); i >= 0) start(i, PlayEnd::finished);
-        else end_of_queue();
+        if (const int i = following(false); i < 0) {
+            end_of_queue();
+        } else {
+            const bool hold = std::exchange(pause_at_end_, false);
+            start(i, PlayEnd::finished);
+            if (hold) {
+                player_.pause();
+                emit state_changed();
+            }
+        }
     }
 }
 

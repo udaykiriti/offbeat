@@ -1,6 +1,8 @@
 #include "app/playerbar.h"
 
+#include <QActionGroup>
 #include <QHBoxLayout>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QStyle>
@@ -75,7 +77,7 @@ QToolButton* tool_button(Icon i, const QString& name, int size) {
 }
 
 PlayerBar::PlayerBar(Controller& controller, const Player& player, Shared& shared, QWidget* parent)
-    : QFrame(parent), controller_(controller), shared_(shared) {
+    : QFrame(parent), controller_(controller), shared_(shared), sleep_(controller) {
     setObjectName("playerbar");
     cover_ = new QLabel;
     cover_->setFixedSize(60, 60);
@@ -95,6 +97,26 @@ PlayerBar::PlayerBar(Controller& controller, const Player& player, Shared& share
     queue_ = tool_button(Icon::queue, tr("Queue"));
     lyrics_ = tool_button(Icon::lyrics, tr("Lyrics (L)"));
     mute_ = tool_button(Icon::volume, tr("Mute"));
+    moon_ = tool_button(Icon::moon, tr("Sleep timer"));
+    moon_->setCheckable(true);
+    moon_->setPopupMode(QToolButton::InstantPopup);
+    auto* sleep_menu = new QMenu(moon_);
+    sleep_choices_ = new QActionGroup(sleep_menu);
+    // Seconds; -1: the end of this song.
+    for (const auto& [name, seconds] : {std::pair{tr("Off"), 0}, {tr("15 minutes"), 15 * 60}, {tr("30 minutes"), 30 * 60}, {tr("45 minutes"), 45 * 60},
+                                        {tr("60 minutes"), 60 * 60}, {tr("2 hours"), 2 * 60 * 60}, {tr("End of this song"), -1}}) {
+        QAction* a = sleep_menu->addAction(name);
+        a->setCheckable(true);
+        a->setData(seconds);
+        sleep_choices_->addAction(a);
+        if (seconds == 0) {
+            a->setChecked(true);
+            sleep_menu->addSeparator();
+        }
+    }
+    moon_->setMenu(sleep_menu);
+    sleep_left_ = new QLabel;
+    sleep_left_->setObjectName("time");
     for (auto* b : {shuffle_, repeat_, like_, queue_, lyrics_}) b->setCheckable(true);
     elapsed_ = new QLabel("0:00");
     total_ = new QLabel("0:00");
@@ -143,6 +165,8 @@ PlayerBar::PlayerBar(Controller& controller, const Player& player, Shared& share
     right->addStretch();
     right->addWidget(spectrum_);
     right->addSpacing(8);
+    right->addWidget(sleep_left_);
+    right->addWidget(moon_);
     right->addWidget(lyrics_);
     right->addWidget(queue_);
     right->addWidget(mute_);
@@ -185,9 +209,34 @@ PlayerBar::PlayerBar(Controller& controller, const Player& player, Shared& share
         if (volume_->value()) before_mute_ = volume_->value();
         volume_->setValue(volume_->value() ? 0 : before_mute_);
     });
+    connect(sleep_choices_, &QActionGroup::triggered, this, [this](QAction* a) {
+        const int seconds = a->data().toInt();
+        if (seconds > 0) sleep_.start(seconds);
+        else if (seconds < 0) sleep_.end_of_song();
+        else sleep_.off();
+    });
+    connect(&sleep_, &SleepTimer::changed, this, &PlayerBar::show_sleep);
     connect(&shared_.covers, &Covers::loaded, this, &PlayerBar::show_song);
     show_song();
     show_state();
+    show_sleep();
+}
+
+void PlayerBar::show_sleep() {
+    const bool on = sleep_.counting() || sleep_.at_end_of_song();
+    if (!on)  // ran out, or the song ended
+        for (QAction* a : sleep_choices_->actions())
+            if (a->data().toInt() == 0) a->setChecked(true);
+    moon_->setChecked(on);
+    const QString left = minutes(sleep_.left());
+    const QString name = sleep_.counting() ? tr("Sleep timer: on") : on ? tr("Sleep timer: at the end of this song") : tr("Sleep timer");
+    moon_->setToolTip(sleep_.counting() ? tr("Sleep timer: pauses in %1").arg(left) : name);
+    if (moon_->accessibleName() != name) moon_->setAccessibleName(name);  // not each second: the time left is the label's
+    sleep_left_->setVisible(sleep_.counting());
+    if (sleep_left_->text() != left) {
+        sleep_left_->setText(left);
+        sleep_left_->setAccessibleName(tr("Sleep timer pauses in %1").arg(left));
+    }
 }
 
 void PlayerBar::show_page(bool queue, bool lyrics) {
@@ -245,6 +294,8 @@ void PlayerBar::show_state() {
 }
 
 void PlayerBar::tick() {
+    sleep_.tick();
+    if (sleep_.counting()) show_sleep();
     const double length = controller_.duration();
     seek_->setEnabled(controller_.index() >= 0);
     if (seek_->isSliderDown()) return;

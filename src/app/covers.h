@@ -14,7 +14,7 @@
 namespace offbeat {
 
 enum class Icon { home, library, heart, heart_full, queue, settings, play, pause, next, previous, shuffle, repeat, repeat_one,
-                  volume, mute, plus, search, playlist, back, lyrics, equaliser };
+                  volume, mute, plus, search, playlist, back, lyrics, equaliser, moon };
 QPixmap icon_pixmap(Icon icon, int size, const QColor& colour, qreal dpr);
 // Drawn when shown, at any scale, in the colours of the theme at that moment: pass a colour:: role.
 QIcon icon(Icon i, const QColor* normal = &colour::dim, const QColor* checked = &colour::accent);

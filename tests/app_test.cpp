@@ -18,6 +18,7 @@
 #include <QMimeData>
 #include <QPushButton>
 #include <QToolButton>
+#include <QMenu>
 #include <QTemporaryDir>
 #include <QTcpSocket>
 #include <QLocalServer>
@@ -39,6 +40,7 @@
 #include "app/discord.h"
 #include "app/mpris.h"
 #include "app/party.h"
+#include "app/sleep.h"
 #include "app/theme.h"
 #include "app/window.h"
 #include "app/worker.h"
@@ -202,6 +204,98 @@ void test_repeat(const std::shared_ptr<const Snapshot>& s) {
     assert(!r.c.loaded() && r.c.current() == 2);
 }
 
+// The sleep timer on a clock that is set by hand: no waiting.
+void test_sleep(const std::shared_ptr<const Snapshot>& s) {
+    {  // counting down, the fade over the last 10 s, then paused and the volume back
+        Rig r(s);
+        double now = 0;
+        std::vector<float> fades;
+        int changes = 0;
+        SleepTimer t(r.c);
+        t.clock = [&] { return now; };
+        t.fade = [&](float g) { fades.push_back(g); };
+        QObject::connect(&t, &SleepTimer::changed, [&] { ++changes; });
+        r.c.play({1, 2, 3, 4, 5, 6, 7, 8}, 0, true);
+        r.run(0.5);
+        t.start(15 * 60);
+        assert(t.counting() && t.left() == 15 * 60 && changes == 1);
+        now = 15 * 60 - 10;
+        t.tick();
+        assert(fades.empty() && t.gain() == 1);
+        now += 5;
+        t.tick();
+        assert(t.gain() == 0.5f && fades.back() == 0.5f);
+        r.c.pause();  // by hand: the timer goes on
+        now += 3;
+        t.tick();
+        assert(t.counting() && fades.back() == 0.2f);
+        r.c.toggle();
+        assert(r.c.playing());
+        now += 2;
+        t.tick();
+        assert(!t.counting() && fades.back() == 0 && changes == 2);
+        assert(!r.c.playing() && r.c.loaded() && r.c.current() == 1);  // paused, not stopped
+        now += 0.1;
+        t.tick();
+        assert(t.gain() == 0);  // the pause is still going quiet
+        now += 0.2;
+        t.tick();
+        assert(t.gain() == 1 && fades.back() == 1 && fades.size() == 4);
+        r.c.toggle();
+        assert(r.c.playing() && r.c.current() == 1);
+    }
+    {  // Off cancels, also in the middle of the fade
+        Rig r(s);
+        double now = 0;
+        SleepTimer t(r.c);
+        t.clock = [&] { return now; };
+        r.c.play({1, 2}, 0, true);
+        t.start(30 * 60);
+        now = 30 * 60 - 4;
+        t.tick();
+        assert(t.gain() < 1);
+        t.off();
+        assert(!t.counting() && t.gain() == 1);
+        now += 100;
+        t.tick();
+        assert(r.c.playing() && t.gain() == 1);
+        t.start(60);  // a new choice replaces the old one
+        t.start(2 * 60 * 60);
+        now += 61;
+        t.tick();
+        assert(t.counting() && r.c.playing());
+    }
+    {  // the end of this song: paused there, the next one waits at its start
+        Rig r(s);
+        r.c.set_crossfade(1);  // not even faded in
+        SleepTimer t(r.c);
+        int changes = 0;
+        QObject::connect(&t, &SleepTimer::changed, [&] { ++changes; });
+        r.c.play({1, 2, 3}, 0, true);
+        r.run(1);
+        t.end_of_song();
+        assert(t.at_end_of_song() && r.c.pause_at_end() && changes == 1);
+        r.run(4);
+        assert(r.c.current() == 2 && r.c.loaded() && !r.c.playing() && near(r.c.position(), 0, 0.05));
+        assert(!t.at_end_of_song() && !r.c.pause_at_end() && changes == 2);
+        assert(r.plays.size() == 1 && r.plays[0].track == 1 && r.plays[0].end == PlayEnd::finished);
+        r.run(2);
+        assert(r.c.current() == 2 && near(r.c.position(), 0, 0.05));
+        r.c.toggle();  // and goes on from there, into the song after it as usual
+        r.run(4.5);
+        assert(r.c.current() == 3 && r.c.playing());
+        t.end_of_song();
+        t.off();  // cancelled
+        assert(!r.c.pause_at_end());
+        r.run(4);
+        assert(!r.c.loaded());  // the queue ended as it would have
+        r.c.play({1}, 0, true);
+        t.end_of_song();
+        r.run(5);  // the last song: nothing to wait at, so it stops as always
+        assert(!r.c.loaded() && !t.at_end_of_song());
+    }
+}
+
 void test_shuffle(const std::shared_ptr<const Snapshot>& s) {
     Rig r(s);
     const Ids all{1, 2, 3, 4, 5, 6, 7, 8};
@@ -353,6 +447,17 @@ void test_window(const fs::path& dir) {
         for (const auto* b : w.findChildren<QAbstractButton*>())  // a screen reader can name every icon-only button
             if (b->text().isEmpty() && b->focusPolicy() != Qt::NoFocus && !qobject_cast<const QLineEdit*>(b->parentWidget()))  // Qt's own: not ours
                 assert((!b->accessibleName().isEmpty()));
+        int moons = 0;
+        for (auto* moon : w.findChildren<QToolButton*>())  // the sleep timer's menu reaches the controller
+            if (moon->accessibleName() == "Sleep timer") {
+                ++moons;
+                const auto choices = moon->menu()->actions();
+                choices.back()->trigger();
+                assert(w.controller().pause_at_end() && moon->isChecked() && moon->accessibleName() != "Sleep timer");
+                choices.front()->trigger();
+                assert(!w.controller().pause_at_end() && !moon->isChecked() && moon->accessibleName() == "Sleep timer");
+            }
+        assert(moons == 1);
         auto* table = w.findChild<TrackTable*>("allsongs");
         wait_for([&] { return table->songs().rowCount() == 6; });
         for (const auto page : {Window::library, Window::queue, Window::settings, Window::equaliser, Window::duplicates, Window::home}) {
@@ -1405,6 +1510,7 @@ int main(int argc, char** argv) {
     test_records(s);
     test_crossfade(s);
     test_repeat(s);
+    test_sleep(s);
     test_shuffle(s);
     test_autoplay(s);
     test_gain();
