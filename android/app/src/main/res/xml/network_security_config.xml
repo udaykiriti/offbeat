@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- offbeat serves plain HTTP on the home network. The app itself only ever connects to
+     private IPv4 addresses (see baseUrlFor in Client.kt). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

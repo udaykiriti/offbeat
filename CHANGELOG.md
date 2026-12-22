@@ -61,3 +61,12 @@ the library and add songs to the queue, where they read "Added by" and the name.
 cable at a private address, never a VPN, and answers only the same subnet; at most 64 guests; five wrong codes lock a phone out for a minute,
 and a guest adds at most five songs a minute. Files, paths and covers are never served. Turning it off drops
 every guest. Tests: in `app`.
+
+## 11. Phone app: remote control
+`android/` holds an Android app (Kotlin, plain Android views, no libraries) and `docs/protocol.md` the
+protocol it speaks with offbeat over the home Wi-Fi: pairing with a 6-digit code, then a token. The app
+shows what plays with its cover, has play, pause, skip, seek and volume, the queue with remove, and
+search to play or add songs. It asks once a second while open and not at all in the background, and it
+only talks to home network addresses. Sync and Player tabs are placeholders for what comes next. offbeat
+itself does not answer these calls yet; that comes with its LAN server. Tests: `./gradlew
+testDebugUnitTest` (client against a fake server, addresses, state parsing, errors).
