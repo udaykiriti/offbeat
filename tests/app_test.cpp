@@ -21,10 +21,13 @@
 #include <QTemporaryDir>
 #include <QTcpSocket>
 #include <QUrl>
+#include <QDateTime>
+#include <sys/socket.h>
 #include <sqlite3.h>
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <random>
 #include <fstream>
 
@@ -689,8 +692,10 @@ void test_without_ffmpeg(const fs::path& dir) {
 
 // --- party mode ------------------------------------------------------------------------------------------------
 
-QByteArray http(quint16 port, const QByteArray& raw) {
+// From 127.0.0.1, or another loopback address to be another machine on the Wi-Fi.
+QByteArray http(quint16 port, const QByteArray& raw, const char* from = nullptr) {
     QTcpSocket s;
+    if (from) assert(s.bind(QHostAddress(QString(from))));
     s.connectToHost(QHostAddress::LocalHost, port);
     s.write(raw);
     QByteArray out;
@@ -702,13 +707,32 @@ QByteArray http(quint16 port, const QByteArray& raw) {
 }
 
 QByteArray request(quint16 port, const QByteArray& method, const QByteArray& path, const QByteArray& body = {}, const QByteArray& cookie = {}) {
-    QByteArray r = method + ' ' + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port) + "\r\n";
+    QByteArray r = method + ' ' + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port) + "\r\nConnection: close\r\n";
     if (!cookie.isEmpty()) r += "Cookie: " + cookie + "\r\n";
     if (method == "POST") r += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
     return r + "\r\n" + body;
 }
 
 int status(const QByteArray& reply) { return reply.mid(9, 3).toInt(); }
+
+// offbeat's gzip back to bytes through qUncompress, which wants zlib's wrapping: its Adler-32 is of `expected`,
+// so anything but those bytes comes out empty.
+QByteArray gunzip(const QByteArray& gz, const QByteArray& expected) {
+    assert(gz.size() >= 18 && gz.startsWith("\x1f\x8b\x08"));
+    const auto le = [&](qsizetype at) {
+        quint32 v = 0;
+        for (int i = 3; i >= 0; --i) v = v << 8 | static_cast<unsigned char>(gz[at + i]);
+        return v;
+    };
+    if (le(gz.size() - 4) != static_cast<quint32>(expected.size()) || le(gz.size() - 8) != crc32(expected)) return {};
+    quint32 a = 1, b = 0;
+    for (const char c : expected) b = (b + (a = (a + static_cast<unsigned char>(c)) % 65521)) % 65521;
+    QByteArray z;  // qUncompress: the length, then zlib: a header, the deflate stream, Adler-32
+    for (const int i : {3, 2, 1, 0}) z += static_cast<char>(expected.size() >> (8 * i));
+    z += "\x78\x9c" + gz.mid(10, gz.size() - 18);
+    for (const int i : {3, 2, 1, 0}) z += static_cast<char>((b << 16 | a) >> (8 * i));
+    return qUncompress(z);
+}
 QJsonObject body(const QByteArray& reply) { return QJsonDocument::fromJson(reply.mid(reply.indexOf("\r\n\r\n") + 4)).object(); }
 
 void test_party(const std::shared_ptr<const Snapshot>& base) {
@@ -785,18 +809,45 @@ void test_party(const std::shared_ptr<const Snapshot>& base) {
     assert(status(http(port, "POST /api/add HTTP/1.1\r\n" + host + "Cookie: " + cookie + "\r\n\r\n{\"id\":1}")) == 400);
     assert(status(http(port, "GET / HTTP/1.1\r\nHost: evil.example:" + QByteArray::number(port) + "\r\n\r\n")) == 400);
     assert(status(http(port, "BREW / HTTP/1.1\r\n" + host + "\r\n")) == 400);
+    assert(status(http(port, "GET / HTTP/1.1\r\n" + host + "Content-Length : 0\r\n\r\n")) == 400);  // no space before the colon
+    assert(status(http(port, "GET / HTTP/1.1\r\n" + host + " folded: line\r\n\r\n")) == 400);
+    assert(status(http(port, "GET / HTTP/1.1\r\n" + host + "Content-Length: 99999999\r\n\r\n")) == 400);
 
-    // 32 connections at most.
+    // JSON of 1 KiB and more goes gzipped to whoever takes it.
+    assert(crc32("123456789") == 0xCBF43926u && gunzip(gzip({}), {}).isEmpty() && gzip({}).size() == 20);
+    const QByteArray zipped = http(port, "GET /api/search?q=tune HTTP/1.1\r\n" + host + "Cookie: " + cookie + "\r\nAccept-Encoding: gzip, deflate\r\n\r\n");
+    const auto payload = [](const QByteArray& reply) { return reply.mid(reply.indexOf("\r\n\r\n") + 4); };
+    assert(status(zipped) == 200 && zipped.contains("Content-Encoding: gzip\r\n") && zipped.contains("Connection: close"));
+    assert(zipped.contains("Content-Length: " + QByteArray::number(payload(zipped).size()) + "\r\n"));
+    const QByteArray plain = http(port, request(port, "GET", "/api/search?q=tune", {}, cookie));
+    assert(!plain.contains("Content-Encoding") && gunzip(payload(zipped), payload(plain)) == payload(plain) && payload(zipped).size() * 3 < payload(plain).size());
+
+    // 16 connections from one machine, 32 in all.
     std::vector<std::unique_ptr<QTcpSocket>> idle;
-    for (int i = 0; i < 32; ++i) {
-        idle.push_back(std::make_unique<QTcpSocket>());
-        idle.back()->connectToHost(QHostAddress::LocalHost, port);
-        wait_for([&] { return idle.back()->state() == QAbstractSocket::ConnectedState; });
-    }
-    for (int i = 0; i < 20; ++i) QApplication::processEvents();
-    assert(status(http(port, request(port, "GET", "/"))) == 429);
+    const auto hold = [&](const char* from, int n) {
+        for (int i = 0; i < n; ++i) {
+            idle.push_back(std::make_unique<QTcpSocket>());
+            assert(idle.back()->bind(QHostAddress(QString(from))));
+            idle.back()->connectToHost(QHostAddress::LocalHost, port);
+            wait_for([&] { return idle.back()->state() == QAbstractSocket::ConnectedState; });
+        }
+        for (int i = 0; i < 20; ++i) QApplication::processEvents();
+    };
+    hold("127.0.0.1", 16);
+    assert(status(http(port, request(port, "GET", "/"))) == 429 && status(http(port, request(port, "GET", "/"), "127.0.0.2")) == 200);
+    hold("127.0.0.2", 16);
+    assert(status(http(port, request(port, "GET", "/"), "127.0.0.3")) == 429);
     idle.clear();
     for (int i = 0; i < 20; ++i) QApplication::processEvents();
+    assert(status(http(port, request(port, "GET", "/"))) == 200);
+
+    // Wrong codes from many addresses: 30 a minute for all of them together.
+    for (int i = 0; i < 30; ++i) {
+        const QByteArray from = "127.0.1." + QByteArray::number(i / 4 + 1);
+        assert(status(http(port, request(port, "POST", "/api/join", QJsonDocument(QJsonObject{{"code", wrong}, {"name", "Eve"}}).toJson()), from.constData())) == 403);
+    }
+    assert(status(http(port, request(port, "POST", "/api/join", QJsonDocument(QJsonObject{{"code", party.code()}, {"name", "Al"}}).toJson()), "127.0.2.1")) == 429);
+    now += 61'000;
 
     // Off forgets every guest; on again has a new code.
     party.stop();
@@ -809,6 +860,59 @@ void test_party(const std::shared_ptr<const Snapshot>& base) {
 }
 
 // --- the phone app -----------------------------------------------------------------------------------------
+
+// Random and broken requests, the same ones every run: every answer is HTTP or nothing, none hangs, and the server
+// still answers afterwards. Each connection is half closed after the request, so that a short one ends at once.
+void fuzz(quint16 port, const QByteArray& token) {
+    const QByteArray host = "Host: 127.0.0.1:" + QByteArray::number(port) + "\r\n", auth = "Authorization: Bearer " + token + "\r\n";
+    const QList<QByteArray> seeds{
+        "GET /api/remote/state?since=1&wait=1 HTTP/1.1\r\n" + host + auth + "\r\n",
+        "GET /api/sync/file?id=1 HTTP/1.1\r\n" + host + auth + "Range: bytes=18446744073709551615-\r\nIf-Range: \"1-2\"\r\n\r\n",
+        "POST /api/remote/cmd HTTP/1.1\r\n" + host + auth + "Content-Length: 27\r\n\r\n{\"cmd\":\"seek\",\"value\":1e308}",
+        "POST /api/history HTTP/1.1\r\n" + host + auth + "Content-Length: 40\r\n\r\n{\"entries\":[{\"event_id\":\"\\u0000\"}]}xx",
+        "GET /api/cover?id=-9223372036854775808&size=-1 HTTP/1.1\r\n" + host + auth + "If-None-Match: \"\"\r\n\r\n",
+        "GET /api/sync/catalog HTTP/1.1\r\n" + host + auth + "Accept-Encoding: gzip\r\n\r\nGET /api/likes HTTP/1.1\r\n" + host + auth + "\r\n",
+        "POST /api/pair HTTP/1.1\r\n" + host + "Content-Length: 2\r\nContent-Length: 3\r\n\r\n{}",
+        "GET /api/remote/search?q=%ZZ%00%F0%9F HTTP/1.0\r\n" + host + auth + "\r\n"};
+    std::mt19937 random(42);
+    const auto pick = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
+    std::map<int, int> seen;  // answers by status
+    for (int round = 0; round < 300; ++round) {
+        QByteArray r = seeds[pick(seeds.size())];
+        for (int k = pick(6); k > 0; --k) {
+            const int at = pick(r.size());
+            switch (pick(5)) {
+            case 0: r[at] = static_cast<char>(random()); break;
+            case 1: r.insert(at, "\r\n"); break;
+            case 2: r.remove(at, pick(8)); break;
+            case 3: r.insert(at, QByteArray(pick(3000), static_cast<char>('0' + pick(10)))); break;
+            default: r.insert(at, r.mid(pick(r.size()), pick(40))); break;
+            }
+        }
+        QTcpSocket s;
+        s.connectToHost(QHostAddress::LocalHost, port);
+        assert(s.waitForConnected(2000));
+        s.write(r);
+        s.waitForBytesWritten(2000);
+        ::shutdown(static_cast<int>(s.socketDescriptor()), SHUT_WR);
+        QByteArray out;
+        QElapsedTimer t;
+        t.start();
+        while (s.state() != QAbstractSocket::UnconnectedState) {
+            assert(t.elapsed() < 25'000);  // nothing holds on longer than a long poll
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            out += s.readAll();
+        }
+        out += s.readAll();
+        assert(out.isEmpty() || (out.startsWith("HTTP/1.1 ") && status(out) >= 200 && status(out) < 600));
+        ++seen[out.isEmpty() ? 0 : status(out)];
+    }
+    for (const auto& [code, n] : seen) std::printf("fuzz: %d x %d\n", n, code);
+    std::fflush(stdout);
+    assert(seen[400] > 100 && seen[200] > 5 && seen[404] > 5);  // broken ones refused, some still whole
+    for (int i = 0; i < 20; ++i) QApplication::processEvents();
+    assert(status(http(port, "GET /api/hello HTTP/1.1\r\n" + host + "\r\n")) == 200);
+}
 
 void test_phone_app(const fs::path& dir) {
     const fs::path music = dir / "app-music";
@@ -846,7 +950,7 @@ void test_phone_app(const fs::path& dir) {
     const auto port = static_cast<quint16>(QUrl(party->address()).port());
     const auto call = [&](const QByteArray& method, const QByteArray& path, const QByteArray& token = {}, const QByteArray& body = {},
                           const QByteArray& more = {}) {
-        QByteArray r = method + ' ' + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port) + "\r\n" + more;
+        QByteArray r = method + ' ' + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port) + "\r\nConnection: close\r\n" + more;
         if (!token.isEmpty()) r += "Authorization: Bearer " + token + "\r\n";
         if (method == "POST") r += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
         return http(port, r + "\r\n" + body);
@@ -858,7 +962,7 @@ void test_phone_app(const fs::path& dir) {
 
     // Hello without a token; party routes stay off while only the phone app is on.
     const QByteArray hello = call("GET", "/api/hello");
-    assert(status(hello) == 200 && body(hello)["app"] == "offbeat" && body(hello)["api"] == 1);
+    assert(status(hello) == 200 && body(hello)["app"] == "offbeat" && body(hello)["api"] == 1 && body(hello)["features"].toArray().contains("wait"));
     assert(status(call("GET", "/")) == 404 && status(call("GET", "/api/remote/state")) == 401);
 
     // Pairing: no code yet, five wrong ones lock out, a code works once and for 5 minutes.
@@ -881,6 +985,13 @@ void test_phone_app(const fs::path& dir) {
     assert(status(pair(party->pair_code(), QString(39, 'x') + QString::fromUtf8("\xF0\x9F\x8E\x89"))) == 200);  // cut, but not inside a character
     assert(lib.devices()[2].name == std::string(39, 'x'));
     lib.remove_device(lib.devices()[2].token_hash);  // the later counts are of the two phones above
+    // Ten wrong codes from any number of addresses spend the code: guessing from many machines gets no further.
+    const QString spent = party->pair_code(), miss = spent == "000000" ? "111111" : "000000";
+    for (int i = 0; i < 10; ++i) {
+        const QByteArray from = "127.0.3." + QByteArray::number(i / 4 + 1);
+        assert(status(http(port, request(port, "POST", "/api/pair", QJsonDocument(QJsonObject{{"code", miss}, {"device", "x"}}).toJson()), from.constData())) == 401);
+    }
+    assert(status(pair(spent)) == 401 && lib.devices().size() == 2);
 
     // A party guest has no remote rights; a paired phone needs no party code; a removed one is refused.
     assert(party->start(QHostAddress::LocalHost, 8, port) && status(call("GET", "/")) == 200);
@@ -898,19 +1009,46 @@ void test_phone_app(const fs::path& dir) {
     lib.remove_device(devices[1].token_hash);
     assert(status(call("GET", "/api/remote/state", second)) == 401);
 
-    // State and since.
+    // State and since. rev starts from the clock, so a phone's rev from before a restart never matches.
     QJsonObject state = body(call("GET", "/api/remote/state", token));
     assert(state["track"].isNull() && state["queue"].toArray().isEmpty() && state["volume"] == 0.5 && state["repeat"] == "off");
     const qint64 rev = state["rev"].toInteger();
+    assert(rev > 1'700'000'000'000);
     assert(body(call("GET", "/api/remote/state?since=" + QByteArray::number(rev), token)) == (QJsonObject{{"changed", false}}));
     const auto cmd = [&](const char* name, const QJsonValue& value = {}) {
         QJsonObject o{{"cmd", name}};
         if (!value.isNull()) o["value"] = value;
         return status(call("POST", "/api/remote/cmd", token, QJsonDocument(o).toJson(QJsonDocument::Compact)));
     };
+    // Long poll: with wait the answer comes when something changes, or "not changed" when the time is up.
+    QElapsedTimer waited;
+    waited.start();
+    assert(body(call("GET", "/api/remote/state?since=" + QByteArray::number(rev) + "&wait=1", token)) == (QJsonObject{{"changed", false}}));
+    assert(waited.elapsed() >= 900);
+    QTcpSocket poll;
+    poll.connectToHost(QHostAddress::LocalHost, port);
+    poll.write("GET /api/remote/state?since=" + QByteArray::number(rev) + "&wait=20 HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port) +
+               "\r\nAuthorization: Bearer " + token + "\r\n\r\n");
+    for (int i = 0; i < 20; ++i) QApplication::processEvents(QEventLoop::AllEvents, 10);
+    assert(poll.bytesAvailable() == 0);  // still waiting
+    waited.restart();
     assert(cmd("volume", 7) == 200 && volume == 1);
+    QByteArray woken;
+    wait_for([&] { return (woken += poll.readAll()), poll.state() == QAbstractSocket::UnconnectedState; });
+    assert(status(woken) == 200 && body(woken)["rev"].toInteger() > rev && body(woken)["volume"] == 1 && waited.elapsed() < 2000);
     state = body(call("GET", "/api/remote/state?since=" + QByteArray::number(rev), token));
     assert(state["rev"].toInteger() > rev && state["volume"] == 1);
+
+    // A paired phone keeps its connection: two requests in one go get two answers in order, and the line stays open.
+    QTcpSocket kept;
+    kept.connectToHost(QHostAddress::LocalHost, port);
+    const QByteArray get = "GET /api/likes HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port) + "\r\nAuthorization: Bearer " + token + "\r\n\r\n";
+    kept.write(get + "GET /api/hello HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port) + "\r\nAuthorization: Bearer " + token + "\r\n\r\n");
+    QByteArray both;
+    wait_for([&] { return (both += kept.readAll()).count("HTTP/1.1 200") == 2 && both.endsWith("}"); });
+    assert(both.indexOf("\"ids\"") < both.indexOf("\"app\"") && both.contains("Connection: keep-alive") && kept.state() == QAbstractSocket::ConnectedState);
+    kept.write(QByteArray(get).replace("\r\n\r\n", "\r\nConnection: close\r\n\r\n"));
+    wait_for([&] { return kept.state() == QAbstractSocket::UnconnectedState; });
 
     // Every command goes to the controller.
     assert(cmd("play_id", qint64(one)) == 200 && rig.c.current() == one && rig.c.playing());
@@ -947,6 +1085,14 @@ void test_phone_app(const fs::path& dir) {
     const QByteArray cover = call("GET", "/api/cover?id=" + QByteArray::number(three) + "&size=64", token);
     assert(status(cover) == 200 && cover.contains("Content-Type: image/jpeg") && QImage::fromData(payload(cover), "JPEG").size() == QSize(64, 64));
     assert(QImage::fromData(payload(call("GET", "/api/cover?id=" + QByteArray::number(three) + "&size=99999", token))).width() == 800);
+    const auto etag_of = [](const QByteArray& reply) {
+        const qsizetype at = reply.indexOf("ETag: ") + 6;
+        return reply.mid(at, reply.indexOf("\r\n", at) - at);
+    };
+    const QByteArray cover_tag = etag_of(cover);  // the phone has this one: no picture again, not even decoded
+    const QByteArray same = call("GET", "/api/cover?id=" + QByteArray::number(three) + "&size=64", token, {}, "If-None-Match: " + cover_tag + "\r\n");
+    assert(cover.contains("Cache-Control: private, no-cache") && status(same) == 304 && payload(same).isEmpty() && etag_of(same) == cover_tag);
+    assert(status(call("GET", "/api/cover?id=" + QByteArray::number(three) + "&size=65", token, {}, "If-None-Match: " + cover_tag + "\r\n")) == 200);
 
     // The catalog lays songs out exactly as USB sync does.
     std::vector<SyncList> lists{{"Liked songs", {*rig.catalog.find(one)}}, {"Road: trip", {*rig.catalog.find(two), *rig.catalog.find(one), *rig.catalog.find(three)}}};
@@ -961,6 +1107,9 @@ void test_phone_app(const fs::path& dir) {
     assert(songs[0]["duration"] == 30 && songs[0]["artist"] == "Band" && songs[0]["mtime"].toInteger() > 0);
     assert(catalog["liked"].toArray() == QJsonArray{qint64(one)} && catalog["playlists"][0].toObject()["name"] == "Road: trip");
     assert(catalog["playlists"][0].toObject()["ids"].toArray() == (QJsonArray{qint64(two), qint64(one), qint64(three)}));
+    const QByteArray listed = call("GET", "/api/sync/catalog", token);
+    const QByteArray unchanged = call("GET", "/api/sync/catalog", token, {}, "If-None-Match: " + etag_of(listed) + "\r\n");
+    assert(status(unchanged) == 304 && payload(unchanged).isEmpty() && status(call("GET", "/api/sync/catalog", token, {}, "If-None-Match: \"x\"\r\n")) == 200);
 
     // Files: whole, resumed, changed in between, past the end; only songs of the catalog.
     const auto read = [](const fs::path& file) {
@@ -971,15 +1120,27 @@ void test_phone_app(const fs::path& dir) {
     assert(bytes.size() > 400'000);
     const QByteArray whole = call("GET", file, token);
     assert(status(whole) == 200 && payload(whole) == bytes && whole.contains("Content-Length: " + QByteArray::number(bytes.size())));
+    // Every song with its SHA-256, the same for a resumed answer: it is the whole file's.
+    const QByteArray sha = "Repr-Digest: sha-256=:" + QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toBase64() + ":\r\n";
+    assert(whole.contains(sha) && whole.contains("Connection: close"));
     const qsizetype at = whole.indexOf("ETag: ") + 6;
     const QByteArray etag = whole.mid(at, whole.indexOf("\r\n", at) - at);
     const QByteArray resumed = call("GET", file, token, {}, "Range: bytes=1000-\r\nIf-Range: " + etag + "\r\n");
-    assert(status(resumed) == 206 && payload(resumed) == bytes.mid(1000));
+    assert(status(resumed) == 206 && payload(resumed) == bytes.mid(1000) && resumed.contains(sha));
     assert(resumed.contains("Content-Range: bytes 1000-" + QByteArray::number(bytes.size() - 1) + '/' + QByteArray::number(bytes.size())));
     assert(status(call("GET", file, token, {}, "Range: bytes=1000-\r\nIf-Range: \"1-2\"\r\n")) == 200);
     assert(status(call("GET", file, token, {}, "Range: bytes=" + QByteArray::number(bytes.size()) + "-\r\n")) == 416);
     assert(status(call("GET", "/api/sync/file?id=" + QByteArray::number(four), token)) == 404);
     assert(status(call("GET", "/api/sync/file?id=../one.wav", token)) == 404 && status(call("GET", file)) == 401);
+    // Deleted after the catalog: 404 for that song only. An empty file is a song too.
+    fs::rename(music / "one.wav", music / "one.away");
+    assert(status(call("GET", file, token)) == 404);
+    fs::rename(music / "one.away", music / "one.wav");
+    std::ofstream(music / "two.wav", std::ios::trunc).close();
+    const QByteArray empty = call("GET", "/api/sync/file?id=" + QByteArray::number(two), token);
+    assert(status(empty) == 200 && empty.contains("Content-Length: 0\r\n") && payload(empty).isEmpty());
+    assert(empty.contains("Repr-Digest: sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"));
+    write_wav(music / "two.wav", "Two", "Band", "Album", 2);
 
     // Lyrics: what offbeat's own reader finds, timed ones as LRC with the offset applied; only songs of the catalog.
     std::ofstream(music / "one.lrc") << "[ar:Band]\n[offset:+500]\n[00:01.50][01:02.00]La <00:02.00>la\n[00:10.00]Héé\n";
@@ -1024,6 +1185,16 @@ void test_phone_app(const fs::path& dir) {
     assert(party->start_phones(QHostAddress::LocalHost, 8, port));
     const QByteArray again = send(batch, token);
     assert(status(again) == 200 && body(again)["accepted"] == 0 && body(again)["duplicate"] == 4 && lib.plays().size() == before + 1);
+    fuzz(port, token);
+    // A phone clock two hours slow sends its time too, and its plays move by the difference; a play in the future is a play now.
+    const qint64 real = QDateTime::currentMSecsSinceEpoch();
+    QJsonObject late = entry("late", qint64(one), "", "", 0, 4000, "finished", QJsonValue::Null), ahead = entry("ahead", qint64(one), "", "", 0, 4000, "finished", QJsonValue::Null);
+    late["played_at"] = real - 7'200'000 - 60'000;
+    ahead["played_at"] = real + 86'400'000;
+    assert(status(call("POST", "/api/history", token, QJsonDocument(QJsonObject{{"entries", QJsonArray{late}}, {"sent_at", real - 7'200'000}}).toJson())) == 200);
+    assert(std::abs(lib.plays().back().started_at - (real - 60'000) / 1000) <= 5);
+    assert(status(send(QJsonArray{ahead}, token)) == 200 && lib.plays().back().started_at <= QDateTime::currentSecsSinceEpoch());
+    assert(lib.plays().back().started_at >= real / 1000 - 5);
     QJsonArray many;  // a big batch, only with a token, and at most 500
     for (int i = 0; i < 501; ++i) many.append(entry("m", qint64(one), "", "", 0, 0, "stopped", QJsonValue::Null));
     assert(status(send(many, token)) == 400 && status(send(many, {})) == 413);
@@ -1053,6 +1224,10 @@ void test_announce() {
     assert(announce_txt(true, false) == QByteArrayList({"api=1", "app=offbeat", "version=" OFFBEAT_VERSION, "party=1"}));
     assert(announce_txt(false, true).last() == "phone=1" && announce_txt(false, false).size() == 3);
     assert(announce_name("box", 1) == "offbeat on box" && announce_name("box", 2) == "offbeat on box (2)");
+    // One DNS label: 63 bytes at most, never half a character, the number kept.
+    const QString emoji = QString::fromUtf8("\xF0\x9F\x8E\x89").repeated(20), long_name = announce_name(QString(80, 'h'), 3);
+    assert(long_name.toUtf8().size() == 63 && long_name.endsWith("h (3)") && announce_name(emoji, 1).toUtf8().size() <= 63);
+    assert(QString::fromUtf8(announce_name(emoji, 1).toUtf8()) == announce_name(emoji, 1) && announce_name(emoji, 1).startsWith("offbeat on \xF0\x9F\x8E\x89"));
     assert(firewall_commands("Home \"5G\"", 8642) == "sudo nmcli connection modify \"Home \\\"5G\\\"\" connection.zone home\n"
                                                     "sudo firewall-cmd --permanent --zone=home --add-port=8642/tcp\nsudo firewall-cmd --reload\n");
     assert(firewall_commands("", 9000).contains("<your Wi-Fi>") && firewall_commands("", 9000).contains("9000/tcp"));

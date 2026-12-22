@@ -18,6 +18,8 @@
 #include <QTimer>
 #include <QUrlQuery>
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -28,9 +30,11 @@ namespace {
 
 constexpr quint16 kPort = 8642;  // the same address every time when it is free
 constexpr qsizetype kMaxHead = 8 * 1024, kMaxBody = 2 * 1024, kMaxHistoryBody = 256 * 1024, kChunk = 64 * 1024;
-constexpr int kTimeoutMs = 10'000, kMaxConnections = 32, kMaxTries = 5, kMaxAdds = 5, kMaxResults = 50, kMaxName = 24, kMaxGuests = 64;
-constexpr int kMaxDevice = 40, kMaxQueue = 200, kMaxHistory = 500, kMaxEventId = 64;
-constexpr std::int64_t kLockMs = 60'000, kAddWindowMs = 60'000, kPairMs = 5 * 60'000;
+constexpr int kTimeoutMs = 10'000, kMaxConnections = 32, kMaxPerPeer = 16, kMaxTries = 5, kMaxAdds = 5, kMaxResults = 50, kMaxName = 24, kMaxGuests = 64;
+constexpr int kMaxDevice = 40, kMaxQueue = 200, kMaxHistory = 500, kMaxEventId = 64, kMaxWait = 30, kHashMs = 120'000;
+constexpr int kMaxPairWrong = 10, kMaxJoinWrong = 30, kMaxTried = 1024;  // wrong codes from all addresses together
+constexpr qsizetype kZipFrom = 1024;  // smaller JSON goes as it is
+constexpr std::int64_t kLockMs = 60'000, kAddWindowMs = 60'000, kPairMs = 5 * 60'000, kSkewMs = 5 * 60'000;
 
 // Takes as long for every wrong code of the right length.
 bool same_code(const QByteArray& given, const QByteArray& code) {
@@ -65,6 +69,16 @@ QString words(const QByteArray& query) { return QUrlQuery(QString::fromUtf8(QByt
 QString qs(const std::string& s) { return QString::fromStdString(s); }
 QString file_name(const std::string& path) { return QFile::decodeName(QByteArray::fromStdString(path)); }
 qint64 mtime(const std::string& path) { return QFileInfo(file_name(path)).lastModified().toSecsSinceEpoch(); }
+
+// Many addresses each trying a few codes must not grow the table without end; the locked ones stay.
+template <class T>
+void forget_old(QHash<QHostAddress, T>& tries, std::int64_t now) {
+    if (tries.size() >= kMaxTried) tries.removeIf([now](const auto& it) { return it.value().locked_until <= now; });
+}
+
+QByteArray quoted(const QByteArray& s) { return '"' + s + '"'; }
+
+bool token_char(char c) { return c > 32 && c < 127 && !std::strchr("()<>@,;:\\\"/[]?={}", c); }
 
 QJsonObject song(const Track& t) {
     return {{"id", static_cast<qint64>(t.id)}, {"title", qs(t.title)}, {"artist", qs(t.artist.empty() ? t.album_artist : t.artist)}, {"album", qs(t.album)}};
@@ -152,18 +166,75 @@ setInterval(() => { if (!$('party').hidden) now(); }, 5000);
 </script></body></html>
 )";
 
+// SHA-256 of a whole file, as RFC 9530's Repr-Digest writes it; empty when it cannot be read.
+QByteArray digest(const QString& name) {
+    QFile f(name);
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    if (!f.open(QIODevice::ReadOnly) || !h.addData(&f)) return {};
+    return "sha-256=:" + h.result().toBase64() + ':';
+}
+
 }  // namespace
+
+quint32 crc32(QByteArrayView data) {
+    static const auto table = [] {
+        std::array<quint32, 256> t{};
+        for (quint32 i = 0; i < 256; ++i) {
+            quint32 c = i;
+            for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            t[i] = c;
+        }
+        return t;
+    }();
+    quint32 c = 0xFFFFFFFFu;
+    for (const char b : data) c = table[(c ^ static_cast<unsigned char>(b)) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+QByteArray gzip(const QByteArray& data) {
+    // qCompress: 4 bytes of length, then zlib's 2-byte header, the deflate stream and 4 bytes of Adler-32.
+    const QByteArray z = qCompress(data, 6);
+    QByteArray out("\x1f\x8b\x08\0\0\0\0\0\0\xff", 10);
+    out += z.size() > 10 ? QByteArrayView(z).sliced(6, z.size() - 10) : QByteArrayView("\x03\x00", 2);  // Qt gives no stream for no bytes
+    for (const quint32 v : {crc32(data), static_cast<quint32>(data.size())})
+        for (int i = 0; i < 4; ++i) out += static_cast<char>(v >> (8 * i) & 0xFF);
+    return out;
+}
 
 Party::Party(Controller& controller, const Catalog& catalog, Library& library)
     : clock([] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }),
-      controller_(controller), catalog_(catalog), lib_(library) {
+      controller_(controller), catalog_(catalog), lib_(library),
+      rev_(QDateTime::currentMSecsSinceEpoch()) {  // a phone's old rev never matches after offbeat restarted
     for (const auto signal : {&Controller::song_changed, &Controller::state_changed, &Controller::queue_changed}) connect(&controller_, signal, this, &Party::changed);
     connect(&controller_, &Controller::seeked, this, &Party::changed);
+    wake_.setSingleShot(true);
+    wake_.setInterval(20);  // a new song changes song, state and queue one after the other
+    connect(&wake_, &QTimer::timeout, this, &Party::wake);
+    watch_.setInterval(10'000);
+    connect(&watch_, &QTimer::timeout, this, &Party::relisten);
+    pool_.setMaxThreadCount(1);  // one file read at a time, so that the music playing here never waits for the disk
 }
 
 Party::~Party() {
+    pool_.clear();
+    pool_.waitForDone();
     phones_ = false;
     stop();
+}
+
+void Party::changed() {
+    ++rev_;
+    if (!waiting_.empty() && !wake_.isActive()) wake_.start();
+}
+
+void Party::wake() {
+    std::vector<Waiting> still;
+    for (const Waiting& w : waiting_) {
+        if (!w.socket) continue;
+        if (w.since == rev_) still.push_back(w);
+        else send(w.socket, zipped(state({}, false), w.gzip));
+    }
+    waiting_ = std::move(still);
 }
 
 bool Party::is_private(const QHostAddress& a) {
@@ -186,10 +257,12 @@ static bool home_network(const QNetworkInterface& i) {
 
 bool Party::serve(bool& on, const QHostAddress* only, int prefix, quint16 port) {
     if (!running()) {
+        everywhere_ = !only;
         if (only) listen(*only, prefix, port);
-        else listen_all();
+        else listen_all(kPort);
     }
     on = running();
+    if (running() && everywhere_) watch_.start();
     announce_.publish(servers_, party_, phones_);
     return on;
 }
@@ -197,6 +270,7 @@ bool Party::serve(bool& on, const QHostAddress* only, int prefix, quint16 port) 
 void Party::close_if_unused() {
     announce_.publish(servers_, party_, phones_);  // what is on changed, or gone
     if (party_ || phones_) return;
+    watch_.stop();
     for (QTcpServer* s : servers_) delete s;  // and its connections with it
     servers_.clear();
 }
@@ -219,6 +293,7 @@ void Party::stop() {
     party_ = false;
     guests_.clear();
     tries_.clear();
+    wrong_joins_.clear();
     adds_.clear();
     code_.clear();
     close_if_unused();
@@ -231,24 +306,53 @@ void Party::stop_phones() {
     phones_ = false;
     pair_code_.clear();
     pair_tries_.clear();
+    for (const Waiting& w : waiting_)
+        if (w.socket) w.socket->abort();
+    waiting_.clear();
     close_if_unused();
 }
 
 QString Party::pair_code() {
+    pair_wrong_ = 0;
     pair_code_ = new_code();
     pair_until_ = clock() + kPairMs;
     return pair_code_;
 }
 
-void Party::listen_all() {
+// The private addresses of the Wi-Fi and cables that are up, with their prefix lengths.
+static std::vector<std::pair<QHostAddress, int>> home_addresses() {
+    std::vector<std::pair<QHostAddress, int>> all;
     for (const QNetworkInterface& i : QNetworkInterface::allInterfaces()) {
         const auto f = i.flags();
         if (!f.testFlag(QNetworkInterface::IsUp) || !f.testFlag(QNetworkInterface::IsRunning) || f.testFlag(QNetworkInterface::IsLoopBack)) continue;
         if (!home_network(i)) continue;
         for (const QNetworkAddressEntry& e : i.addressEntries())
-            if (is_private(e.ip()) && !listen(e.ip(), e.prefixLength(), servers_.empty() ? kPort : servers_[0]->serverPort()) && servers_.empty())
-                listen(e.ip(), e.prefixLength(), 0);  // the usual port is taken
+            if (Party::is_private(e.ip())) all.emplace_back(e.ip(), e.prefixLength());
     }
+    return all;
+}
+
+void Party::listen_all(quint16 port) {
+    for (const auto& [ip, prefix] : home_addresses())
+        if (!listen(ip, prefix, servers_.empty() ? port : servers_[0]->serverPort()) && servers_.empty()) listen(ip, prefix, 0);  // the usual port is taken
+}
+
+// After a new address from DHCP or another Wi-Fi the old sockets hear nothing, so listen again, on the same port when it is free.
+// No address at all (asleep, Wi-Fi off) keeps the old ones: the same address usually comes back.
+void Party::relisten() {
+    const auto now = home_addresses();
+    std::vector<QHostAddress> want, have;
+    for (const auto& [ip, prefix] : now) want.push_back(ip);
+    for (const QTcpServer* s : servers_) have.push_back(s->serverAddress());
+    std::sort(want.begin(), want.end(), [](const auto& a, const auto& b) { return a.toString() < b.toString(); });
+    std::sort(have.begin(), have.end(), [](const auto& a, const auto& b) { return a.toString() < b.toString(); });
+    if (want.empty() || want == have) return;
+    const quint16 port = servers_.empty() ? kPort : servers_[0]->serverPort();
+    for (QTcpServer* s : servers_) delete s;
+    servers_.clear();
+    listen_all(port);
+    announce_.publish(servers_, party_, phones_);
+    emit moved();
 }
 
 QString Party::address() const {
@@ -266,44 +370,67 @@ bool Party::listen(const QHostAddress& address, int prefix, quint16 port) {
     return true;
 }
 
-// --- one request per connection ---------------------------------------------------------------------------------
+// --- requests: one per connection, or several in a row from a paired phone -----------------------------------------
 
 void Party::accept(QTcpServer* server, int prefix) {
     while (QTcpSocket* s = server->nextPendingConnection()) {
         connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
-        if (!same_subnet(s->peerAddress(), server->serverAddress(), prefix)) {
+        const QHostAddress peer = s->peerAddress();
+        if (!same_subnet(peer, server->serverAddress(), prefix)) {
             s->abort();
             s->deleteLater();
             continue;
         }
-        if (connections_ >= kMaxConnections) {
+        // One machine holding every connection open, a few bytes at a time, would keep everyone else out.
+        if (connections_ >= kMaxConnections || peers_.value(peer) >= kMaxPerPeer) {
             send(s, error(429, "Too many connections"));
             continue;
         }
         ++connections_;
-        connect(s, &QObject::destroyed, this, [this] { --connections_; });
-        auto* timer = new QTimer(s);
+        ++peers_[peer];
+        connect(s, &QObject::destroyed, this, [this, peer] {
+            --connections_;
+            if (--peers_[peer] <= 0) peers_.remove(peer);
+        });
+        auto* timer = new QTimer(s);  // the whole request within 10 s; after an answer, 10 s without traffic
         timer->setSingleShot(true);
         connect(timer, &QTimer::timeout, s, [s] {
             s->abort();
             s->deleteLater();
         });
+        connect(s, &QTcpSocket::bytesWritten, timer, [timer] { timer->start(kTimeoutMs); });
         timer->start(kTimeoutMs);
-        auto in = std::make_shared<std::optional<QByteArray>>(QByteArray());  // empty once answered
-        connect(s, &QTcpSocket::readyRead, this, [this, s, in] {
-            if (!*in) return void(s->readAll());
-            (*in)->append(s->readAll());
-            Reply r;
-            try {
-                r = read(**in, s);
-            } catch (const std::exception&) {  // the library file, as in phone(); an exception must not leave a Qt slot
-                r = error(500, "The music library cannot be read");
-            }
-            if (r.status) {
-                in->reset();
-                send(s, r);
-            }
+        auto in = std::make_shared<QByteArray>();
+        auto done = std::make_shared<bool>(false);  // answered for good: whatever comes now is dropped
+        connect(s, &QTcpSocket::readyRead, this, [this, s, in, done] {
+            if (*done) return void(s->readAll());
+            in->append(s->readAll());
+            serve_requests(s, *in, *done);
         });
+    }
+}
+
+void Party::serve_requests(QTcpSocket* s, QByteArray& in, bool& done) {
+    while (!done) {
+        Reply r;
+        try {
+            r = read(in, s);
+        } catch (const std::exception&) {  // the library file, as in phone(); an exception must not leave a Qt slot
+            r = error(500, "The music library cannot be read");
+        }
+        if (!r.status && !r.park) return;  // not all of it is here yet
+        if (r.park) {
+            done = true;
+            in.clear();
+            return r.park(s);
+        }
+        if (!r.keep || r.file) {
+            done = true;
+            in.clear();
+            return send(s, r);
+        }
+        in.remove(0, r.used);  // a pipelined request after this one is answered next, in order
+        send(s, r);
     }
 }
 
@@ -318,9 +445,10 @@ Party::Reply Party::read(QByteArray& in, QTcpSocket* s) {
     QHash<QByteArray, QByteArray> headers;
     for (qsizetype i = 1; i < lines.size(); ++i) {
         const qsizetype colon = lines[i].indexOf(':');
-        if (colon <= 0) return error(400, "Bad header");
-        const QByteArray name = lines[i].left(colon).trimmed().toLower();
-        if (headers.contains(name) && (name == "content-length" || name == "host")) return error(400, "Bad header");
+        const QByteArray name = lines[i].left(colon).toLower();
+        // No folded lines and no space before the colon: two readers of one request must never see two different ones.
+        if (colon <= 0 || !std::all_of(name.begin(), name.end(), token_char)) return error(400, "Bad header");
+        if (headers.contains(name) && (name == "content-length" || name == "host" || name == "authorization")) return error(400, "Bad header");
         headers.insert(name, lines[i].mid(colon + 1).trimmed());
     }
     // A guess at another name for this machine could let a web page elsewhere talk to it (DNS rebinding).
@@ -334,7 +462,19 @@ Party::Reply Party::read(QByteArray& in, QTcpSocket* s) {
     // A phone sends up to 500 plays at once; only a paired one may.
     if (size > kMaxBody && !(size <= kMaxHistoryBody && path == "/api/history" && phones_ && device(headers))) return error(413, "Body too large");
     if (in.size() < end + 4 + size) return {};
-    return handle(first[0], first[1], headers, in.mid(end + 4, size), s->peerAddress());
+    Reply r = handle(first[0], first[1], headers, in.mid(end + 4, size), s->peerAddress());
+    r.used = end + 4 + size;
+    // Only a paired phone keeps its connection: a party of browsers holding theirs open would fill the 32.
+    r.keep = first[2] == "HTTP/1.1" && !headers.value("connection").toLower().contains("close") && r.status < 400 && phones_ && device(headers);
+    return zipped(std::move(r), headers.value("accept-encoding").contains("gzip"));
+}
+
+// JSON of 1 KiB and more, gzipped for a phone that takes it: a big catalog shrinks to a fifth.
+Party::Reply Party::zipped(Reply r, bool gzip) {
+    if (!gzip || r.status != 200 || r.file || r.type != "application/json" || r.body.size() < kZipFrom) return r;
+    r.body = offbeat::gzip(r.body);
+    r.headers += "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n";
+    return r;
 }
 
 Party::Reply Party::handle(const QByteArray& method, const QByteArray& target, const QHash<QByteArray, QByteArray>& headers,
@@ -342,7 +482,9 @@ Party::Reply Party::handle(const QByteArray& method, const QByteArray& target, c
     const qsizetype q = target.indexOf('?');
     const QByteArray path = q < 0 ? target : target.left(q), query = q < 0 ? QByteArray() : target.mid(q + 1);
     const bool get = method == "GET";
-    if (path == "/api/hello" && get) return {200, json({{"app", "offbeat"}, {"version", OFFBEAT_VERSION}, {"api", 1}})};
+    // api stays 1: every call of 1 answers as before. A phone uses what `features` lists, and an older offbeat lists nothing.
+    if (path == "/api/hello" && get)
+        return {200, json({{"app", "offbeat"}, {"version", OFFBEAT_VERSION}, {"api", 1}, {"features", QJsonArray{"wait", "gzip", "etag", "digest", "keep-alive", "sent_at"}}})};
     if (phones_ && (path == "/api/pair" || path == "/api/unpair" || path == "/api/cover" || path == "/api/history" || path == "/api/likes" || path.startsWith("/api/remote/") ||
                     path.startsWith("/api/sync/")))
         return phone(method, path, query, headers, body, peer);
@@ -366,10 +508,14 @@ QString Party::guest(const QHash<QByteArray, QByteArray>& headers) const {
 
 Party::Reply Party::join(const QByteArray& body, const QHostAddress& peer) {
     const std::int64_t now = clock();
+    forget_old(tries_, now);
     Tries& tries = tries_[peer];
-    if (tries.locked_until > now) return error(429, "Too many wrong codes. Wait a minute.");
+    while (!wrong_joins_.empty() && wrong_joins_.front() <= now - kLockMs) wrong_joins_.pop_front();
+    // Per address, and for all together: a machine with many addresses gets no more guesses.
+    if (tries.locked_until > now || static_cast<int>(wrong_joins_.size()) >= kMaxJoinWrong) return error(429, "Too many wrong codes. Wait a minute.");
     const QJsonObject o = QJsonDocument::fromJson(body).object();
     if (!same_code(o.value("code").toString().toUtf8(), code_.toUtf8())) {
+        wrong_joins_.push_back(now);
         if (++tries.wrong >= kMaxTries) tries = {0, now + kLockMs};
         return error(403, "Wrong code");
     }
@@ -426,7 +572,7 @@ Party::Reply Party::phone(const QByteArray& method, const QByteArray& path, cons
     try {
         if (path == "/api/pair") return get ? error(404, "Not found") : pair(body, peer);
         if (!device(headers)) return error(401, "Pair this phone again");
-        if (get && path == "/api/remote/state") return state(query);
+        if (get && path == "/api/remote/state") return state(query, headers.value("accept-encoding").contains("gzip"));
         if (!get && path == "/api/remote/cmd") return command(body);
         if (!get && path == "/api/unpair") {
             lib_.remove_device(QCryptographicHash::hash(headers.value("authorization").mid(7).trimmed(), QCryptographicHash::Sha256).toStdString());
@@ -434,8 +580,8 @@ Party::Reply Party::phone(const QByteArray& method, const QByteArray& path, cons
             return {200, json({{"ok", true}})};
         }
         if (get && path == "/api/remote/search") return search(words(query), "results");
-        if (get && path == "/api/cover") return cover(query);
-        if (get && path == "/api/sync/catalog") return sync_catalog();
+        if (get && path == "/api/cover") return cover(query, headers.value("if-none-match"));
+        if (get && path == "/api/sync/catalog") return sync_catalog(headers.value("if-none-match"));
         if (get && path == "/api/sync/file") return sync_file(query, headers);
         if (get && path == "/api/sync/lyrics") return sync_lyrics(query);
         if (!get && path == "/api/history") return history(body);
@@ -462,11 +608,13 @@ bool Party::device(const QHash<QByteArray, QByteArray>& headers) const {
 
 Party::Reply Party::pair(const QByteArray& body, const QHostAddress& peer) {
     const std::int64_t now = clock();
+    forget_old(pair_tries_, now);
     Tries& tries = pair_tries_[peer];
     if (tries.locked_until > now) return error(429, "Too many wrong codes. Wait a minute.");
     const QJsonObject o = QJsonDocument::fromJson(body).object();
     if (pair_until_ <= now || !same_code(o.value("code").toString().toUtf8(), pair_code_.toUtf8())) {
         if (++tries.wrong >= kMaxTries) tries = {0, now + kLockMs};
+        if (++pair_wrong_ >= kMaxPairWrong) pair_code_.clear();  // from many addresses: this code is spent, Settings makes a new one
         return error(401, "Wrong code, or more than 5 minutes old");
     }
     tries.wrong = 0;
@@ -479,9 +627,25 @@ Party::Reply Party::pair(const QByteArray& body, const QHostAddress& peer) {
     return {200, json({{"token", QString::fromLatin1(token)}, {"host_name", QSysInfo::machineHostName()}})};
 }
 
-Party::Reply Party::state(const QByteArray& query) const {
+Party::Reply Party::state(const QByteArray& query, bool gzip) {
     const QUrlQuery q(QString::fromUtf8(query));
-    if (q.hasQueryItem("since") && q.queryItemValue("since").toLongLong() == rev_) return {200, json({{"changed", false}})};
+    const int wait = std::clamp(q.queryItemValue("wait").toInt(), 0, kMaxWait);
+    if (q.hasQueryItem("since") && q.queryItemValue("since").toLongLong() == rev_) {
+        if (wait <= 0) return {200, json({{"changed", false}})};
+        // Long poll: the answer goes when something changes, or as "not changed" after `wait` seconds.
+        Reply r;
+        r.park = [this, since = rev_, wait, gzip](QTcpSocket* s) {
+            waiting_.push_back({s, since, gzip});
+            if (auto* timer = s->findChild<QTimer*>()) timer->start(wait * 1000 + kTimeoutMs);
+            QTimer::singleShot(wait * 1000, s, [this, s] {
+                const auto left = std::remove_if(waiting_.begin(), waiting_.end(), [s](const Waiting& w) { return w.socket == s; });
+                if (left == waiting_.end()) return;  // answered already
+                waiting_.erase(left, waiting_.end());
+                send(s, {200, json({{"changed", false}})});
+            });
+        };
+        return r;
+    }
     const char* repeat = controller_.repeat() == Controller::Repeat::all ? "all" : controller_.repeat() == Controller::Repeat::one ? "one" : "off";
     QJsonObject r{{"rev", static_cast<qint64>(rev_)}, {"playing", controller_.playing()},
                   {"position_ms", qRound64(controller_.position() * 1000)}, {"duration_ms", qRound64(controller_.duration() * 1000)},
@@ -556,13 +720,17 @@ Party::Reply Party::command(const QByteArray& body) {
     return {200, json({{"ok", true}})};
 }
 
-Party::Reply Party::cover(const QByteArray& query) const {
+Party::Reply Party::cover(const QByteArray& query, const QByteArray& seen) const {
     const QUrlQuery q(QString::fromUtf8(query));
     const auto found = catalog_.now().index.find(q.queryItemValue("id").toLongLong());
     if (found == catalog_.now().index.end()) return error(404, "No such song");
     const int size = q.hasQueryItem("size") ? std::clamp(q.queryItemValue("size").toInt(), 32, 800) : 256;
     const std::vector<unsigned char> bytes = cover_art(catalog_.now().tracks[found->second].path);
-    QImage image = QImage::fromData(QByteArrayView(bytes.data(), static_cast<qsizetype>(bytes.size())));
+    const QByteArrayView art(bytes.data(), static_cast<qsizetype>(bytes.size()));
+    // By the picture itself, so that a new cover.jpg next to the song counts too; a phone that has it is told so before any decoding.
+    const QByteArray etag = quoted(QCryptographicHash::hash(art, QCryptographicHash::Sha1).toHex().left(24) + '-' + QByteArray::number(size));
+    if (!bytes.empty() && seen == etag) return {304, {}, "image/jpeg", {}, "ETag: " + etag + "\r\n", {}, 0, "private, no-cache"};
+    QImage image = QImage::fromData(art);
     if (image.isNull()) return error(404, "No cover");
     const int side = std::min(image.width(), image.height());
     image = image.copy((image.width() - side) / 2, (image.height() - side) / 2, side, side).scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
@@ -570,7 +738,7 @@ Party::Reply Party::cover(const QByteArray& query) const {
     QBuffer out(&jpeg);
     out.open(QIODevice::WriteOnly);
     if (!image.convertToFormat(QImage::Format_RGB32).save(&out, "JPEG", 85)) return error(500, "No JPEG writer");
-    return {200, jpeg, "image/jpeg"};
+    return {200, jpeg, "image/jpeg", {}, "ETag: " + etag + "\r\n", {}, 0, "private, no-cache"};
 }
 
 // The same lists, in the same order, as "Send to phone…" with everything ticked, so that both lay songs out alike.
@@ -587,7 +755,7 @@ std::vector<SyncList> Party::sync_lists() const {
     return lists;
 }
 
-Party::Reply Party::sync_catalog() const {
+Party::Reply Party::sync_catalog(const QByteArray& seen) const {
     const std::vector<SyncList> lists = sync_lists();
     const SyncPlan plan = plan_sync(lists);  // leaves out songs whose file is gone
     std::unordered_map<std::string, const SyncPlan::File*> placed;
@@ -609,7 +777,10 @@ Party::Reply Party::sync_catalog() const {
         if (i == 0) liked = ids;
         else playlists.append(QJsonObject{{"name", qs(lists[i].name)}, {"ids", ids}});
     }
-    return {200, json({{"playlists", playlists}, {"liked", liked}, {"songs", songs}})};
+    const QByteArray body = json({{"playlists", playlists}, {"liked", liked}, {"songs", songs}});
+    const QByteArray etag = quoted(QCryptographicHash::hash(body, QCryptographicHash::Sha1).toHex().left(32));
+    // Unchanged since the phone's copy: a few hundred bytes instead of megabytes.
+    return {seen == etag ? 304 : 200, seen == etag ? QByteArray() : body, "application/json", {}, "ETag: " + etag + "\r\n", {}, 0, "private, no-cache"};
 }
 
 // By library id only, and only a song of the catalog: never a path from the request.
@@ -622,15 +793,40 @@ std::optional<Track> Party::sync_track(const QByteArray& query) const {
     return std::nullopt;
 }
 
-Party::Reply Party::sync_file(const QByteArray& query, const QHash<QByteArray, QByteArray>& headers) const {
+Party::Reply Party::sync_file(const QByteArray& query, const QHash<QByteArray, QByteArray>& headers, bool hashed) {
     const std::optional<Track> track = sync_track(query);
     if (!track) return error(404, "No such song");
     auto file = std::make_shared<QFile>(file_name(track->path));
-    if (!file->open(QIODevice::ReadOnly)) return error(404, "No such song");
+    if (!file->open(QIODevice::ReadOnly)) return error(404, "No such song");  // also when it was deleted after the catalog
     const qint64 size = file->size();
-    const QByteArray etag = '"' + QByteArray::number(size) + '-' + QByteArray::number(mtime(track->path)) + '"';
+    const auto tag = [](const std::string& path) { return '"' + QByteArray::number(QFileInfo(file_name(path)).size()) + '-' + QByteArray::number(mtime(path)) + '"'; };
+    const QByteArray etag = tag(track->path);
+    QByteArray sha;
+    {
+        const std::lock_guard lock(hashes_mutex_);
+        if (const auto it = hashes_.find(track->path); it != hashes_.end() && it->second.first == etag) sha = it->second.second;
+    }
+    // The phone checks every song against its SHA-256. Made once per song and version, off this thread, then the answer goes.
+    if (sha.isEmpty() && !hashed) {
+        Reply later;
+        later.park = [this, query, headers, path = track->path, etag, tag](QTcpSocket* s) {
+            if (auto* timer = s->findChild<QTimer*>()) timer->start(kHashMs);
+            pool_.start([this, socket = QPointer<QTcpSocket>(s), query, headers, path, etag, tag] {
+                const QByteArray d = digest(file_name(path));
+                if (!d.isEmpty() && tag(path) == etag) {  // not changed while it was read
+                    const std::lock_guard lock(hashes_mutex_);
+                    hashes_[path] = {etag, d};
+                }
+                QMetaObject::invokeMethod(this, [this, socket, query, headers] {
+                    if (socket) send(socket, sync_file(query, headers, true));
+                }, Qt::QueuedConnection);
+            });
+        };
+        return later;
+    }
     Reply r{200, {}, "application/octet-stream"};
     r.headers = "ETag: " + etag + "\r\nAccept-Ranges: bytes\r\n";
+    if (!sha.isEmpty()) r.headers += "Repr-Digest: " + sha + "\r\n";
     // Only "bytes=N-", the one form the phone sends; anything else gets the whole file.
     const QByteArray range = headers.value("range");
     const QByteArray from = range.mid(6, range.size() - 7);
@@ -672,6 +868,10 @@ Party::Reply Party::history(const QByteArray& body) {
     const QJsonDocument doc = QJsonDocument::fromJson(body, &bad);
     const QJsonValue list = doc.object().value("entries");
     if (bad.error != QJsonParseError::NoError || !list.isArray() || list.toArray().size() > kMaxHistory) return error(400, "Up to 500 entries, please");
+    // A phone whose clock is off by more than a few minutes sends its own time too: its plays move by the difference.
+    // Without it, a play in the future is a play now, or it would be the latest one for ever.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch(), sent = doc.object().value("sent_at").toInteger(now);
+    const qint64 skew = std::abs(now - sent) > kSkewMs ? now - sent : 0;
     std::unordered_multimap<QString, const Track*> by_name;  // made when a song comes without a known id
     const auto key = [](const QString& artist, const QString& title) { return fold(artist).simplified() + '\n' + fold(title).simplified(); };
     std::vector<std::pair<qint64, PhoneEvent>> events;
@@ -692,7 +892,7 @@ Party::Reply Party::history(const QByteArray& body) {
                 if (std::abs(it->second->duration * 1000 - ms) <= 2000 && ++matches) track = it->second->id;
             if (matches != 1) track = 0;
         }
-        const qint64 at = e.value("played_at").toInteger();
+        const qint64 at = std::min(e.value("played_at").toInteger() + skew, now);
         const PlayEnd how = end == "finished" ? PlayEnd::finished : end == "skipped" ? PlayEnd::skipped : PlayEnd::stopped;
         events.push_back({at, {id.toStdString(), {track, at / 1000, std::max(0.0, e.value("ms_played").toDouble()) / 1000, how, e.value("chosen").toBool()},
                                like.isEmpty() ? -1 : like == "like"}});
@@ -708,7 +908,7 @@ Party::Reply Party::history(const QByteArray& body) {
 Party::Reply Party::error(int status, const char* text) { return {status, json(QJsonObject{{"error", QString::fromUtf8(text)}})}; }
 
 void Party::send(QTcpSocket* s, const Reply& r) {
-    static const QHash<int, const char*> reasons{{200, "OK"}, {206, "Partial Content"}, {400, "Bad Request"}, {401, "Unauthorized"},
+    static const QHash<int, const char*> reasons{{200, "OK"}, {206, "Partial Content"}, {304, "Not Modified"}, {400, "Bad Request"}, {401, "Unauthorized"},
         {403, "Forbidden"}, {404, "Not Found"}, {413, "Content Too Large"}, {416, "Range Not Satisfiable"}, {429, "Too Many Requests"},
         {500, "Internal Server Error"}};
     QByteArray out = "HTTP/1.1 " + QByteArray::number(r.status) + ' ' + reasons.value(r.status, "Error") + "\r\n"
@@ -717,16 +917,16 @@ void Party::send(QTcpSocket* s, const Reply& r) {
                      "Content-Security-Policy: default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n"
                      "X-Content-Type-Options: nosniff\r\n"
                      "Referrer-Policy: no-referrer\r\n"
-                     "Cache-Control: no-store\r\n"
-                     "Connection: close\r\n";
+                     "Cache-Control: " + r.cache + "\r\n"
+                     "Connection: " + (r.keep && !r.file ? "keep-alive" : "close") + "\r\n";
     if (!r.cookie.isEmpty()) out += "Set-Cookie: " + r.cookie + "\r\n";
     s->write(out + r.headers + "\r\n" + r.body);
-    // From now on the timeout is an idle one: a big answer, such as a big library's catalog, may take long on weak Wi-Fi.
-    if (auto* timer = s->findChild<QTimer*>()) {
-        timer->start(kTimeoutMs);
-        QObject::connect(s, &QTcpSocket::bytesWritten, timer, [timer] { timer->start(kTimeoutMs); });
+    // From now on the timeout is an idle one (bytesWritten restarts it): a big answer may take long on weak Wi-Fi.
+    if (auto* timer = s->findChild<QTimer*>()) timer->start(kTimeoutMs);
+    if (!r.file) {
+        if (!r.keep) s->disconnectFromHost();
+        return;
     }
-    if (!r.file) return s->disconnectFromHost();
     // A song: a chunk at a time as the network takes it, never all of it in memory.
     auto left = std::make_shared<qint64>(r.length);
     const auto more = [s, left, file = r.file] {
