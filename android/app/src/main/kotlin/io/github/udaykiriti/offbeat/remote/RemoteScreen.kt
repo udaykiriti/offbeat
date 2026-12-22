@@ -60,9 +60,9 @@ private fun remoteCover(client: Client, id: Long?, size: Int) = rememberCover(id
     client.cover(id!!, size)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
 }
 
-/** Feature 11: what offbeat plays, its controls, queue and search. Asks once a second while on screen. */
+/** Feature 11: what offbeat plays, its controls, queue and search. Asks once a second while on screen ([seen]). */
 @Composable
-fun RemoteScreen(link: Link, snack: (String) -> Unit, onForget: (String) -> Unit) {
+fun RemoteScreen(link: Link, seen: Boolean, snack: (String) -> Unit, onForget: (String) -> Unit) {
     val client = link.client
     var state by remember { mutableStateOf<State?>(null) }
     var stateAt by remember { mutableLongStateOf(0L) }
@@ -89,7 +89,8 @@ fun RemoteScreen(link: Link, snack: (String) -> Unit, onForget: (String) -> Unit
         scope.launch { io { client.cmd(cmd, value); client.state() }.onSuccess { it?.let(::show) }.onFailure(::failed) }
     }
 
-    LaunchedEffect(client) {
+    LaunchedEffect(client, seen) {
+        if (!seen) return@LaunchedEffect  // under the phone's full player
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {  // no polling in the background
             while (true) {
                 io { client.state(state?.rev) }.onSuccess { if (it != null) show(it) else now = SystemClock.elapsedRealtime() }

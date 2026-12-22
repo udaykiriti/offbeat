@@ -21,6 +21,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -107,13 +108,15 @@ private fun App() {
                 tab == "Player" -> PlayerScreen(snap)
                 pairing -> PairFlow(onPaired = { pairing = false; notice = ""; link = linkFrom(prefs) }, onCancel = { pairing = false })
                 l == null -> Unpaired(tab, notice) { pairing = true }
-                tab == "Remote" -> RemoteScreen(l, snack, forget)
+                tab == "Remote" -> RemoteScreen(l, !(playerOpen && snap.song != null), snack, forget)
                 else -> SyncScreen(l, forget)
             }
         }
     }
-    // The full player covers the tabs, which keep their place underneath.
+    // The full player covers the tabs, which keep their place underneath. Closed with the song, so it does not
+    // pop up by itself at the next one.
     if (playerOpen && snap.song != null) PhoneNowPlaying(snap) { playerOpen = false } }
+    LaunchedEffect(snap.song == null) { if (snap.song == null) playerOpen = false }
 }
 
 @Composable
