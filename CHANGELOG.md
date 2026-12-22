@@ -263,3 +263,14 @@ playlist names and page titles show in full as a tooltip. On the phone, an artis
 of the artist's name again, the pairing search looks like the app's other screens, and Cancel on the sync card sits
 beside the status line instead of on a row of its own. Tests: `ctest --test-dir build` (the contrast rule for every
 cover colour in every mode, a name for every icon-only button); `./gradlew lintDebug testDebugUnitTest`.
+
+## Desktop: bugs and speed
+Measured on a made-up library of 20,000 short songs. Albums and artists are now grouped by the background
+worker with each library snapshot, not by the window, and each name is folded for searching once instead of
+once per song. While offbeat listens to new songs it sends a new snapshot every 100 songs, and after every
+play or like; each one used to freeze the window for 100 to 180 ms, and now takes 15 ms. In 30 seconds of
+listening to new songs the window was stuck for 10.6 s, the worst wait 624 ms. Now it is never stuck, and
+the worst wait is 48 ms. Other numbers were already fine: first scan 5 to 7 s, a scan with nothing changed
+0.1 to 0.2 s, the window ready with the songs in 0.3 to 0.6 s, a search 3 to 11 ms a keystroke, 2.5 ms a
+frame when scrolling the songs, 1.5 s to compare 20,000 fingerprints. Tests: in `app` (albums, artists,
+various artists, accents and case in names) and in `library` (a folder of 150 songs, cancelled half-way).
