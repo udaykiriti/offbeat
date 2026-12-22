@@ -110,6 +110,12 @@ cmake --build build -j4
 cmake --install build --prefix ~/.local
 ```
 
+To show what you play on Discord ("Listening to"), offbeat needs a Discord application id, which each build brings
+itself. Create one at <https://discord.com/developers/applications> (New Application, any name, such as "offbeat":
+Discord shows that name), copy the Application ID from General Information, and configure with
+`cmake -S . -B build -G Ninja -DOFFBEAT_DISCORD_CLIENT_ID=<that number>`. Settings then has a switch for it, off until
+you turn it on. Without an id the switch is not there.
+
 Then start offbeat from the application menu, or run `~/.local/bin/offbeat`. Choose your music folders in Settings.
 
 On first start offbeat listens through your library in the background, at about half a second to a second

@@ -299,3 +299,14 @@ queue).
 - On the computer, Settings shows the new address after a Wi-Fi change or a new DHCP lease. A pairing code already given out stays the same.
 - On the computer, a damaged file whose header claims an impossible length is treated as having an unknown length.
 - On the phone, a damaged song no longer closes the app when tapped, shuffled or queued next: it is passed over like a song that cannot be played.
+
+## Discord: what you're listening to
+A switch in Settings, "Show what I'm listening to on Discord", off by default: it is the only thing in offbeat that
+tells another program what you play. When it is on and the Discord app runs on this computer, your friends see
+"Listening to" with the title, the artist and the album, and a bar from the song's position and length. Pause and
+stop clear it; a seek sends it again. offbeat talks to the Discord app's local socket (also the Flatpak and Snap
+ones) with Qt alone, no Discord library and nothing over the network. If Discord is not running or quits, nothing
+is shown and offbeat tries again after 15 s, then less often, up to every 2 minutes. Texts are cut to Discord's 128
+bytes between characters, so an emoji or a CJK title is never broken. The switch is there only in builds given a
+Discord application id: `-DOFFBEAT_DISCORD_CLIENT_ID=`. Tests: in `app` (frames, cutting emoji, CJK and 1-letter
+titles, and a fake Discord that checks the handshake, the activity, a seek and a pause).
