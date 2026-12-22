@@ -53,6 +53,7 @@ constexpr const char* kMigrations[] = {
     CREATE TABLE devices(token_hash BLOB PRIMARY KEY, name TEXT NOT NULL, paired_at INTEGER NOT NULL);
     CREATE TABLE phone_events(id TEXT PRIMARY KEY) WITHOUT ROWID;
     )",
+    "CREATE TABLE strips(track INTEGER PRIMARY KEY REFERENCES tracks(id), rgb BLOB NOT NULL);",
 };
 constexpr int kSchema = std::size(kMigrations);
 
@@ -308,6 +309,7 @@ ScanResult Library::scan(const std::vector<std::string>& folders, const std::fun
     Stmt moved(db_, "SELECT id FROM tracks WHERE hidden=1 AND size=? AND title=? AND artist=? AND album=? AND track_no=? LIMIT 2");
     Stmt forget(db_, "DELETE FROM analysis WHERE track=?");
     Stmt forget_print(db_, "DELETE FROM fingerprints WHERE track=?");
+    Stmt forget_strip(db_, "DELETE FROM strips WHERE track=?");
     Stmt hide(db_, "UPDATE tracks SET hidden=1 WHERE id=?");
 
     // Tags are read outside the transaction, so that other threads can write meanwhile.
@@ -322,6 +324,7 @@ ScanResult Library::scan(const std::vector<std::string>& folders, const std::fun
                            k.disc_no, k.year, k.duration);
                 forget.run(row->id);
                 forget_print.run(row->id);
+                forget_strip.run(row->id);
                 ++(row->hidden ? result.added : result.updated);
                 continue;
             }
@@ -432,6 +435,21 @@ std::unordered_map<TrackId, std::vector<std::uint32_t>> Library::fingerprints() 
         std::memcpy(f.data(), bits.data(), f.size() * sizeof f[0]);
     }
     return all;
+}
+
+void Library::set_strip(TrackId id, const std::string& rgb) {
+    Stmt(db_, "INSERT OR REPLACE INTO strips(track,rgb) VALUES(?,?)", id, Bytes{rgb}).step();
+}
+
+std::string Library::strip(TrackId id) const {
+    Stmt s(db_, "SELECT rgb FROM strips WHERE track=?", id);
+    return s.step() ? s.text(0) : std::string();
+}
+
+std::vector<Track> Library::unstriped() const {
+    return read_tracks(Stmt(db_, "SELECT " TRACK_COLUMNS " FROM tracks t JOIN analysis a ON a.track=t.id LEFT JOIN strips s ON s.track=t.id "
+                                 "WHERE hidden=0 AND a.error IS NULL AND a.version=? AND s.track IS NULL ORDER BY t.id",
+                            Features::kVersion));
 }
 
 void Library::add_play(const Play& p) {

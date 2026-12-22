@@ -59,6 +59,11 @@ public:
     void set_fingerprint(TrackId id, const std::vector<std::uint32_t>& f);  // forgotten when the file changes
     std::unordered_map<TrackId, std::vector<std::uint32_t>> fingerprints() const;
 
+    // The colour strip of analysis/strip.h; forgotten when the file changes. Empty bytes: it could not be made.
+    void set_strip(TrackId id, const std::string& rgb);
+    std::string strip(TrackId id) const;               // empty if none
+    std::vector<Track> unstriped() const;              // analysed without a strip, as songs from before strips
+
     void add_play(const Play& p);
     std::vector<Play> plays() const;                   // oldest first
     void set_liked(TrackId id, bool liked);

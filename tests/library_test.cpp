@@ -302,6 +302,33 @@ void test_migration(const fs::path& dir) {
     assert(throws([&] { Library newer(db); }));
 }
 
+// Colour strips: stored and read back as they were, asked for only for analysed songs, forgotten when the file changes.
+void test_strips(const fs::path& dir) {
+    const fs::path music = dir / "strips";
+    fs::create_directories(music);
+    write_wav(music / "a.wav", "A", "", "");
+    write_wav(music / "b.wav", "B", "", "");
+    const std::string db = dir / "strips.db";
+    Library lib(db);
+    lib.scan({music});
+    const TrackId a = by_title(lib, "A"), b = by_title(lib, "B");
+    assert(lib.unstriped().empty() && lib.strip(a).empty());  // not analysed yet: the analysis makes the strip
+    lib.set_features(a, {});
+    lib.set_features(b, {});
+    lib.set_analysis_failed(b, "broken");
+    assert(lib.unstriped().size() == 1 && lib.unstriped()[0].id == a);
+    std::string rgb;
+    for (int i = 0; i < 512 * 3; ++i) rgb += static_cast<char>(i * 7);  // every byte value, zeros too
+    lib.set_strip(a, rgb);
+    assert(lib.strip(a) == rgb && Library(db).strip(a) == rgb && lib.unstriped().empty());
+    lib.set_strip(a, {});  // could not be made: not asked for again
+    assert(lib.strip(a).empty() && lib.unstriped().empty());
+    lib.set_strip(a, rgb);
+    write_wav(music / "a.wav", "A", "", "", 2);  // another size: changed
+    lib.scan({music});
+    assert(lib.strip(a).empty());
+}
+
 // A large folder: every song comes in with its own tags, progress only goes up, and a cancel keeps what was read.
 void test_many(const fs::path& dir) {
     const fs::path music = dir / "many";
@@ -338,6 +365,7 @@ int main() {
     test_history(dir);
     test_formats(dir);
     test_migration(dir);
+    test_strips(dir);
     fs::remove_all(dir);
     std::puts("library ok");
 }
