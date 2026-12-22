@@ -7,6 +7,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.material3.TextButton
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import android.os.Build
 import android.util.Size
 import androidx.activity.compose.BackHandler
@@ -131,13 +136,21 @@ private val tabs = listOf("Songs", "Albums", "Artists", "Playlists", "Liked")
 @Composable
 fun PlayerScreen(snap: Snap) {
     val ctx = LocalContext.current
-    var granted by remember { mutableStateOf(ctx.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    fun allowed() = ctx.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(allowed()) }
+    var refused by rememberSaveable { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; refused = !it }
+    LifecycleResumeEffect(Unit) { granted = allowed(); onPauseOrDispose {} }  // back from the app's settings
     if (!granted) {
         Screen("On this phone") {
             InfoCard(Ic.Note, "Play the music on this phone",
                 "offbeat plays the music in the Music folder on this phone. To list it, Android asks you to allow access to " +
-                    "music and audio. The app only reads it: it never changes or deletes a file.") {
+                    "music and audio. The app only reads it: it never changes or deletes a file." +
+                    // Android stops showing its question after it was refused twice; then only Settings can allow it.
+                    if (refused) "\n\nIf Android does not ask, allow \"Music and audio\" in this app's settings." else "") {
+                if (refused) TextButton({
+                    ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
+                }) { Text("Open settings") }
                 Button({ ask.launch(permission) }) { Text("Allow access to music") }
             }
         }
