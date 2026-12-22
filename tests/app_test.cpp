@@ -676,6 +676,8 @@ void test_party(const std::shared_ptr<const Snapshot>& base) {
 
     // Five songs a minute; they go to the queue with the guest's name.
     const auto add = [&](TrackId id) { return status(http(port, request(port, "POST", "/api/add", "{\"id\":" + QByteArray::number(id) + "}", cookie))); };
+    assert(add(2) == 200 && rig.c.queue().size() == 1 && rig.c.queue()[0].by == "Ann b");  // nothing was playing
+    now += 61'000;
     rig.c.play({1}, 0, true);
     assert(add(99999) == 404 && add(-1) == 404);
     for (TrackId id = 2; id <= 6; ++id) assert(add(id) == 200);

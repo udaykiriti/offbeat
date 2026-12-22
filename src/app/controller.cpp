@@ -67,7 +67,11 @@ std::size_t Controller::after_queued() const {
 
 void Controller::insert(std::size_t at, const std::vector<TrackId>& tracks, const QString& by) {
     if (tracks.empty()) return;
-    if (index_ < 0) return play(tracks, 0, true);
+    if (index_ < 0) {
+        play(tracks, 0, true);
+        for (Entry& e : queue_) e.by = by;  // a party guest's song may be the first one
+        return queue_changed();
+    }
     std::vector<Entry> added;
     for (const TrackId t : tracks) {
         added.push_back(entry(t, true));
