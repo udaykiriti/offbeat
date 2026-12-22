@@ -6,6 +6,7 @@
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
 #include <QDBusReply>
+#include <QDBusServiceWatcher>
 #include <QNetworkInterface>
 #include <QSysInfo>
 #include <QTcpServer>
@@ -45,9 +46,12 @@ QByteArrayList announce_txt(bool party, bool phone) {
     return txt;
 }
 
+// DNS-SD names are one DNS label, 63 bytes of UTF-8: Avahi refuses a longer one, and nothing would be announced.
 QString announce_name(const QString& host, int n) {
-    const QString name = "offbeat on " + host;
-    return n > 1 ? QString("%1 (%2)").arg(name).arg(n) : name;
+    const QString more = n > 1 ? QString(" (%1)").arg(n) : QString();
+    QString name = "offbeat on " + host;
+    while (name.toUtf8().size() + more.toUtf8().size() > 63) name.chop(name.size() >= 2 && name.back().isLowSurrogate() ? 2 : 1);
+    return name.trimmed() + more;
 }
 
 QString firewall_commands(const QString& connection, quint16 port) {
@@ -76,6 +80,19 @@ QString home_connection() {
     return {};
 }
 
+Announce::Announce() {
+    // Avahi restarted (an update, a crash): its groups are gone, so make ours again.
+    auto* watcher = new QDBusServiceWatcher(kAvahi, QDBusConnection::systemBus(), QDBusServiceWatcher::WatchForRegistration | QDBusServiceWatcher::WatchForUnregistration, this);
+    connect(watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this] {
+        QDBusConnection::systemBus().disconnect(kAvahi, group_, kGroup, "StateChanged", this, SLOT(state(int, QString)));
+        group_.clear();
+    });
+    connect(watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] {
+        group_.clear();
+        if (!interfaces_.empty()) apply();
+    });
+}
+
 QString Announce::name() const { return announce_name(QSysInfo::machineHostName(), n_); }
 
 void Announce::publish(const std::vector<QTcpServer*>& servers, bool party, bool phone) {
@@ -90,6 +107,10 @@ void Announce::publish(const std::vector<QTcpServer*>& servers, bool party, bool
     if (interfaces.empty()) return stop();
     if (!group_.isEmpty() && interfaces == interfaces_ && port == port_ && txt == txt_) return;
     interfaces_ = interfaces, port_ = port, txt_ = txt;
+    apply();
+}
+
+void Announce::apply() {
     if (group_.isEmpty()) {
         qDBusRegisterMetaType<QByteArrayList>();  // the TXT, aay
         auto m = QDBusMessage::createMethodCall(kAvahi, "/", "org.freedesktop.Avahi.Server", "EntryGroupNew");
@@ -100,7 +121,7 @@ void Announce::publish(const std::vector<QTcpServer*>& servers, bool party, bool
     } else {
         call(group_, "Reset");
     }
-    if (!add()) stop();
+    if (!add()) drop();
 }
 
 bool Announce::add() {
@@ -118,14 +139,19 @@ void Announce::state(int state, const QString& error) {
     if (state != kCollision || group_.isEmpty() || n_ >= 20) return;
     ++n_;  // someone else has the name: "offbeat on host (2)"
     call(group_, "Reset");
-    if (!add()) stop();
+    if (!add()) drop();
 }
 
-void Announce::stop() {
+// Frees the group but keeps what to publish, so that Avahi coming back publishes it.
+void Announce::drop() {
     if (group_.isEmpty()) return;
     QDBusConnection::systemBus().disconnect(kAvahi, group_, kGroup, "StateChanged", this, SLOT(state(int, QString)));
     call(group_, "Free");
     group_.clear();
+}
+
+void Announce::stop() {
+    drop();
     interfaces_.clear();
 }
 
