@@ -53,3 +53,11 @@ an .m3u8 for each list. Songs already there with the same size are skipped. Each
 renamed when whole; a pulled cable or a full disk stops the copy, leaves no half file and says how many songs
 made it. A file on the phone that offbeat did not put there is never replaced, and the library's own files are
 never touched. Tests: in `app`.
+
+## 10. Party mode
+Settings has a "Party mode" switch, off at every start. Turned on, it shows an address on this Wi-Fi and a new
+six-digit code. Friends open the address on a phone, type the code and a name, see what is playing, search
+the library and add songs to the queue, where they read "Added by" and the name. offbeat listens only on Wi-Fi or a
+cable at a private address, never a VPN, and answers only the same subnet; at most 64 guests; five wrong codes lock a phone out for a minute,
+and a guest adds at most five songs a minute. Files, paths and covers are never served. Turning it off drops
+every guest. Tests: in `app`.

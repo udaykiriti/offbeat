@@ -625,6 +625,29 @@ QWidget* Window::make_settings() {
     add_switch(tr("Even loudness"), tr("Brings quiet and loud songs to the same level, from the next song on"), "even_loudness",
                [this](bool on) { controller_.set_even_loudness(on); });
     add_switch(tr("Autoplay"), tr("Goes on with similar songs when the queue ends"), "autoplay", [this](bool on) { controller_.set_autoplay(on); });
+
+    // Party mode: off at every start, never remembered.
+    v->addSpacing(22);
+    v->addWidget(label(tr("Party"), "section"));
+    auto* party = new Switch(tr("Party mode"));
+    const QString party_hint = tr("Friends on this Wi-Fi add songs to the queue from their phone's browser");
+    auto* party_about = label(party_hint, "dim");
+    party_about->setContentsMargins(54, 0, 0, 0);
+    party_about->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    v->addWidget(party, 0, Qt::AlignLeft);
+    v->addWidget(party_about);
+    connect(party, &QCheckBox::toggled, this, [this, party, party_about, party_hint](bool on) {
+        if (!on) {
+            party_.stop();  // drops every guest
+            return party_about->setText(party_hint);
+        }
+        if (!party_.start()) {
+            const QSignalBlocker quiet(party);
+            party->setChecked(false);
+            return party_about->setText(tr("No home network found. Party mode works only on a private Wi-Fi or LAN."));
+        }
+        party_about->setText(tr("Open %1 on a phone on this Wi-Fi and enter the code %2").arg(party_.address(), party_.code()));
+    });
     v->addStretch();
     return page;
 }
@@ -854,7 +877,7 @@ void Window::fill_queue() {
     const auto& q = controller_.queue();
     for (auto i = static_cast<std::size_t>(controller_.index() + 1); i < q.size(); ++i) {
         next.push_back(q[i].track);
-        notes.push_back(q[i].queued ? tr("You added this") : q[i].autoplay ? tr("Autoplay") : QString());
+        notes.push_back(!q[i].by.isEmpty() ? tr("Added by %1").arg(q[i].by) : q[i].queued ? tr("You added this") : q[i].autoplay ? tr("Autoplay") : QString());
     }
     queue_empty_->setVisible(next.empty());
     queue_table_->setVisible(!next.empty());

@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 find_package(Threads REQUIRED)
-find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus Network)
 cmake_policy(SET CMP0135 NEW)
 include(FetchContent)
 
@@ -46,7 +46,7 @@ offbeat_part(decode)
 offbeat_part(analysis offbeat_decode)
 offbeat_part(recommend)
 offbeat_part(player offbeat_decode)
-offbeat_part(app offbeat_library offbeat_lyrics offbeat_analysis offbeat_recommend offbeat_player Qt6::Widgets Qt6::DBus)
+offbeat_part(app offbeat_library offbeat_lyrics offbeat_analysis offbeat_recommend offbeat_player Qt6::Widgets Qt6::DBus Qt6::Network)
 set_target_properties(offbeat_app PROPERTIES AUTOMOC ON AUTORCC ON)
 target_compile_definitions(offbeat_app PUBLIC OFFBEAT_VERSION="${PROJECT_VERSION}")
 

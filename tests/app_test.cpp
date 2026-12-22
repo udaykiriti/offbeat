@@ -2,10 +2,15 @@
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QTcpSocket>
+#include <QUrl>
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
@@ -15,6 +20,7 @@
 #include "app/app.h"
 #include "app/controller.h"
 #include "app/mpris.h"
+#include "app/party.h"
 #include "app/window.h"
 #include "wav.h"
 
@@ -568,6 +574,123 @@ void test_without_ffmpeg(const fs::path& dir) {
     qputenv("PATH", path);
 }
 
+// --- party mode ------------------------------------------------------------------------------------------------
+
+QByteArray http(quint16 port, const QByteArray& raw) {
+    QTcpSocket s;
+    s.connectToHost(QHostAddress::LocalHost, port);
+    s.write(raw);
+    QByteArray out;
+    wait_for([&] {
+        out += s.readAll();
+        return s.state() == QAbstractSocket::UnconnectedState;
+    });
+    return out + s.readAll();
+}
+
+QByteArray request(quint16 port, const QByteArray& method, const QByteArray& path, const QByteArray& body = {}, const QByteArray& cookie = {}) {
+    QByteArray r = method + ' ' + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port) + "\r\n";
+    if (!cookie.isEmpty()) r += "Cookie: " + cookie + "\r\n";
+    if (method == "POST") r += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
+    return r + "\r\n" + body;
+}
+
+int status(const QByteArray& reply) { return reply.mid(9, 3).toInt(); }
+QJsonObject body(const QByteArray& reply) { return QJsonDocument::fromJson(reply.mid(reply.indexOf("\r\n\r\n") + 4)).object(); }
+
+void test_party(const std::shared_ptr<const Snapshot>& base) {
+    const auto ip = [](const char* a) { return QHostAddress(QString(a)); };
+    assert(Party::is_private(ip("10.1.2.3")) && Party::is_private(ip("172.31.0.1")) && Party::is_private(ip("192.168.1.20")));
+    assert(!Party::is_private(ip("172.32.0.1")) && !Party::is_private(ip("8.8.8.8")) && !Party::is_private(ip("127.0.0.1")) && !Party::is_private(ip("::1")));
+    assert(Party::same_subnet(ip("192.168.1.77"), ip("192.168.1.20"), 24) && !Party::same_subnet(ip("192.168.2.77"), ip("192.168.1.20"), 24));
+    assert(!Party::same_subnet(ip("8.8.8.8"), ip("10.0.0.1"), 0) && !Party::same_subnet(ip("::ffff:1.2.3.4"), ip("10.0.0.1"), 8));
+
+    auto snapshot = std::make_shared<Snapshot>(*base);
+    snapshot->search.clear();
+    for (int i = 0; i < 61; ++i) {
+        Track t;
+        t.id = 100 + i;
+        t.title = i ? "Tune " + std::to_string(i) : "<b>\"Odd\" & tune</b>";
+        snapshot->index.emplace(t.id, snapshot->tracks.size());
+        snapshot->tracks.push_back(t);
+    }
+    for (const Track& t : snapshot->tracks) snapshot->search.push_back(fold(QString::fromStdString(t.title + '\n' + t.artist + '\n' + t.album)));
+    Rig rig(snapshot);
+    Party party(rig.c, rig.catalog);
+    std::int64_t now = 1'000'000;
+    party.clock = [&] { return now; };
+    assert(party.start(QHostAddress::LocalHost, 8) && party.code().size() == 6);
+    const auto port = static_cast<quint16>(QUrl(party.address()).port());
+    const auto join = [&](const QString& code, const QString& name) {
+        return http(port, request(port, "POST", "/api/join", QJsonDocument(QJsonObject{{"code", code}, {"name", name}}).toJson()));
+    };
+
+    const QByteArray page = http(port, request(port, "GET", "/"));
+    assert(status(page) == 200 && page.contains("Content-Security-Policy: default-src 'self'") && page.contains("X-Content-Type-Options: nosniff"));
+    assert(status(http(port, request(port, "GET", "/api/now"))) == 403);
+    assert(status(http(port, request(port, "GET", "/nothing"))) == 404);
+
+    // Five wrong codes lock the address out for a minute, also for the right code.
+    const QString wrong = party.code() == "000000" ? "111111" : "000000";
+    for (int i = 0; i < 5; ++i) assert(status(join(wrong, "Eve")) == 403);
+    assert(status(join(party.code(), "Eve")) == 429);
+    now += 61'000;
+    assert(status(join(party.code(), QString(25, 'x'))) == 400);
+    const QByteArray joined = join(party.code(), "  Ann <b>\n ");
+    assert(status(joined) == 200 && body(joined)["name"] == "Ann b" && joined.contains("; HttpOnly; SameSite=Strict"));
+    const qsizetype at = joined.indexOf("offbeat=");
+    const QByteArray cookie = joined.mid(at, joined.indexOf(';', at) - at);
+    assert(cookie.size() == 8 + 32);
+    assert(status(http(port, request(port, "GET", "/api/now", {}, "offbeat=" + QByteArray(32, '0')))) == 403);
+    assert(status(http(port, request(port, "GET", "/api/now", {}, cookie))) == 200);
+
+    // Search: at most 50, text comes back as it is, as JSON.
+    const QByteArray many = http(port, request(port, "GET", "/api/search?q=tune", {}, cookie));
+    assert(status(many) == 200 && body(many)["songs"].toArray().size() == 50);
+    const QByteArray odd = http(port, request(port, "GET", "/api/search?q=%22odd%22", {}, cookie));
+    assert(body(odd)["songs"].toArray().size() == 1 && body(odd)["songs"][0]["title"] == "<b>\"Odd\" & tune</b>" && odd.contains("\\\"Odd\\\""));
+    assert(!odd.contains("path") && body(http(port, request(port, "GET", "/api/search?q=", {}, cookie)))["songs"].toArray().isEmpty());
+
+    // Five songs a minute; they go to the queue with the guest's name.
+    const auto add = [&](TrackId id) { return status(http(port, request(port, "POST", "/api/add", "{\"id\":" + QByteArray::number(id) + "}", cookie))); };
+    rig.c.play({1}, 0, true);
+    assert(add(99999) == 404 && add(-1) == 404);
+    for (TrackId id = 2; id <= 6; ++id) assert(add(id) == 200);
+    assert(add(7) == 429);
+    assert((rig.upcoming() == Ids{2, 3, 4, 5, 6}) && rig.c.queue()[1].by == "Ann b");
+    now += 61'000;
+    assert(add(7) == 200);
+
+    // Limits on what a request may be.
+    const QByteArray host = "Host: 127.0.0.1:" + QByteArray::number(port) + "\r\n";
+    assert(status(http(port, "GET / HTTP/1.1\r\n" + host + "X-Pad: " + QByteArray(9000, 'a') + "\r\n\r\n")) == 413);
+    assert(status(http(port, "POST /api/add HTTP/1.1\r\n" + host + "Cookie: " + cookie + "\r\nContent-Length: 3000\r\n\r\n")) == 413);
+    assert(status(http(port, "POST /api/add HTTP/1.1\r\n" + host + "Cookie: " + cookie + "\r\n\r\n{\"id\":1}")) == 400);
+    assert(status(http(port, "GET / HTTP/1.1\r\nHost: evil.example:" + QByteArray::number(port) + "\r\n\r\n")) == 400);
+    assert(status(http(port, "BREW / HTTP/1.1\r\n" + host + "\r\n")) == 400);
+
+    // 32 connections at most.
+    std::vector<std::unique_ptr<QTcpSocket>> idle;
+    for (int i = 0; i < 32; ++i) {
+        idle.push_back(std::make_unique<QTcpSocket>());
+        idle.back()->connectToHost(QHostAddress::LocalHost, port);
+        wait_for([&] { return idle.back()->state() == QAbstractSocket::ConnectedState; });
+    }
+    for (int i = 0; i < 20; ++i) QApplication::processEvents();
+    assert(status(http(port, request(port, "GET", "/"))) == 429);
+    idle.clear();
+    for (int i = 0; i < 20; ++i) QApplication::processEvents();
+
+    // Off forgets every guest; on again has a new code.
+    party.stop();
+    assert(!party.running() && party.code().isEmpty());
+    assert(party.start(QHostAddress::LocalHost, 8, port));
+    assert(status(http(port, request(port, "GET", "/api/now", {}, cookie))) == 403);
+    for (int i = 0; i < 64; ++i) assert(status(join(party.code(), "Guest")) == 200);  // 64 guests at most
+    assert(status(join(party.code(), "One more")) == 429);
+    party.stop();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -589,6 +712,7 @@ int main(int argc, char** argv) {
     test_equaliser();
     test_duplicates(dir);
     test_phone(dir);
+    test_party(s);
     test_without_ffmpeg(dir);
     test_failures(s);  // last: it damages a file
     fs::remove_all(dir);

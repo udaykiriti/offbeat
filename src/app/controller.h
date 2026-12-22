@@ -21,6 +21,7 @@ public:
         bool queued = false;    // "play next" or "add to queue": stays in front when shuffling
         bool autoplay = false;  // added when the queue ran out
         std::size_t order = 0;  // place before shuffling
+        QString by = {};        // the party guest who added it
     };
 
     Controller(Player& player, const Catalog& catalog);
@@ -33,7 +34,7 @@ public:
     void play(const std::vector<TrackId>& tracks, int start, bool all_chosen);
     void radio(TrackId from);
     void play_next(const std::vector<TrackId>& tracks);
-    void enqueue(const std::vector<TrackId>& tracks);  // after earlier queued songs, before the rest of the album
+    void enqueue(const std::vector<TrackId>& tracks, const QString& by = {});  // after earlier queued songs, before the rest of the album
     void jump(int index);
     void remove(int index);                            // upcoming songs only, as for move()
     void move(int from, int to);
@@ -88,7 +89,7 @@ private:
         int seek_polls = 0;
     };
     Entry entry(TrackId t, bool chosen) { return {++uid_, t, chosen}; }
-    void insert(std::size_t at, const std::vector<TrackId>& tracks);
+    void insert(std::size_t at, const std::vector<TrackId>& tracks, const QString& by = {});
     std::size_t after_queued() const;
     void shuffle_rest();
     bool extend();

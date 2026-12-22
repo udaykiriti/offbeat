@@ -65,13 +65,14 @@ std::size_t Controller::after_queued() const {
     return i;
 }
 
-void Controller::insert(std::size_t at, const std::vector<TrackId>& tracks) {
+void Controller::insert(std::size_t at, const std::vector<TrackId>& tracks, const QString& by) {
     if (tracks.empty()) return;
     if (index_ < 0) return play(tracks, 0, true);
     std::vector<Entry> added;
     for (const TrackId t : tracks) {
         added.push_back(entry(t, true));
         added.back().queued = true;
+        added.back().by = by;
         added.back().order = queue_[static_cast<std::size_t>(index_)].order;
     }
     const bool idle = !playing_.token;
@@ -81,7 +82,7 @@ void Controller::insert(std::size_t at, const std::vector<TrackId>& tracks) {
 }
 
 void Controller::play_next(const std::vector<TrackId>& tracks) { insert(static_cast<std::size_t>(index_ + 1), tracks); }
-void Controller::enqueue(const std::vector<TrackId>& tracks) { insert(after_queued(), tracks); }
+void Controller::enqueue(const std::vector<TrackId>& tracks, const QString& by) { insert(after_queued(), tracks, by); }
 
 void Controller::jump(int i) {
     if (i >= 0 && i < static_cast<int>(queue_.size())) start(i, PlayEnd::skipped);
