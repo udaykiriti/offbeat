@@ -51,5 +51,6 @@ private:
 };
 
 std::shared_ptr<const Snapshot> make_snapshot(const Library& lib, std::int64_t now);
+void group_library(Snapshot& s);  // albums and artists of s.tracks; s.index must be filled
 
 }  // namespace offbeat

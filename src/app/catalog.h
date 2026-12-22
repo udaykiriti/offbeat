@@ -10,11 +10,17 @@
 
 namespace offbeat {
 
+struct Group {  // an album or artist
+    QString key, name, line;
+    std::vector<TrackId> tracks;
+};
+
 struct Snapshot {
     std::vector<Track> tracks;       // in library order
     std::vector<QString> search;     // per track: title, artist, album, folded for searching
     std::unordered_map<TrackId, std::size_t> index;
     std::unordered_map<TrackId, Features> features;
+    std::vector<Group> albums, artists;  // by name, made with the snapshot so that the window does not wait
     bool has_history = false;
     std::shared_ptr<const Recommender> recommender;
     std::vector<Mix> mixes;

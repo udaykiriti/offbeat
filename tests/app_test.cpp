@@ -1282,6 +1282,33 @@ void test_announce() {
     assert(a.group().isEmpty());
 }
 
+// Albums and artists come with the snapshot, made by the worker, so the window does not group 20,000 songs itself.
+void test_groups() {
+    Snapshot s;
+    const auto add = [&](TrackId id, const char* path, const char* title, const char* artist, const char* album, const char* album_artist, int no) {
+        Track t;
+        t.id = id, t.path = path, t.title = title, t.artist = artist, t.album = album, t.album_artist = album_artist, t.track_no = no;
+        s.index.emplace(id, s.tracks.size());
+        s.tracks.push_back(t);
+    };
+    add(1, "/m/a/2.mp3", "Two", "Ana", "Blue", "", 2);
+    add(2, "/m/a/1.mp3", "One", "Bo", "Blue", "", 1);    // same folder, other artist: various
+    add(3, "/m/b/1.mp3", "Uno", "Ana", "blue", "", 1);   // same name, other folder: another album
+    add(4, "/m/c/1.mp3", "Solo", "Céline", "", "", 0);   // no album
+    add(5, "/m/d/1.mp3", "Ein", "CELINE", "Rot", "Céline", 1);
+    group_library(s);
+    assert(s.albums.size() == 3);
+    const auto blue = std::find_if(s.albums.begin(), s.albums.end(), [](const Group& g) { return g.tracks.size() == 2; });
+    assert(blue != s.albums.end() && blue->name == "Blue" && blue->line == "Various artists");
+    assert((blue->tracks == Ids{2, 1}));  // by track number
+    assert(s.artists.size() == 3);        // Ana, Bo, and Céline with CELINE: case and accents do not matter
+    const auto celine = std::find_if(s.artists.begin(), s.artists.end(), [](const Group& g) { return g.tracks.size() == 2; });
+    assert(celine != s.artists.end() && celine->line == "2 songs");
+    Snapshot empty;
+    group_library(empty);
+    assert(empty.albums.empty() && empty.artists.empty());
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
@@ -1296,6 +1323,7 @@ int main(int argc, char** argv) {
     test_shuffle(s);
     test_autoplay(s);
     test_gain();
+    test_groups();
     test_models(s);
     test_window(dir);
     test_theme(dir);

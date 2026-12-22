@@ -89,10 +89,6 @@ private:
         QLabel* empty;
         CardView* cards;
     };
-    struct Group {  // an album or artist
-        QString key, name, line;
-        std::vector<TrackId> tracks;
-    };
 
     QWidget* make_sidebar();
     QWidget* make_home();
@@ -109,7 +105,6 @@ private:
     TrackTable* make_table(bool movable);
 
     void apply(const std::shared_ptr<const Snapshot>& s);
-    void group_library();
     void fill_home();
     void fill_library();
     void fill_songs();
@@ -153,7 +148,6 @@ private:
     Party party_{controller_, catalog_, lib_};
     std::vector<Playlist> playlists_;
     std::map<std::int64_t, QImage> playlist_images_;  // read once; null for a playlist without one
-    std::vector<Group> albums_, artists_;
     View view_;
     Page back_ = home;
     bool loaded_ = false, analysed_ = true;

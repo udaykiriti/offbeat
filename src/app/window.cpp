@@ -841,41 +841,11 @@ void Window::apply(const std::shared_ptr<const Snapshot>& s) {
     });
     controller_.drop_missing();
     if (first) controller_.set_autoplay(controller_.autoplay());  // possible from now on
-    group_library();
     fill_home();
     fill_library();
     fill_songs();
     bar_->show_song();
     emit loaded();
-}
-
-void Window::group_library() {
-    albums_.clear();
-    artists_.clear();
-    std::map<QString, Group> albums, artists;  // sorted by name
-    for (const Track& t : catalog_.now().tracks) {
-        if (!t.album.empty()) {
-            // shortcut: without an album artist tag, an album in several folders (CD 1, CD 2) shows once per folder; merge by name if people mind
-            const QString owner = t.album_artist.empty() ? to_uri(std::filesystem::path(t.path).parent_path().native()) : qs(t.album_artist);
-            const QString key = fold(qs(t.album)) + '\n' + fold(owner);
-            auto& g = albums.try_emplace(key, Group{key, qs(t.album), t.album_artist.empty() ? artist_of(t) : qs(t.album_artist), {}}).first->second;
-            if (t.album_artist.empty() && g.line != artist_of(t)) g.line = tr("Various artists");
-            g.tracks.push_back(t.id);
-        }
-        const QString key = fold(artist_of(t));
-        artists.try_emplace(key, Group{key, artist_of(t), {}, {}}).first->second.tracks.push_back(t.id);
-    }
-    for (auto& [key, g] : albums) {
-        std::stable_sort(g.tracks.begin(), g.tracks.end(), [this](TrackId a, TrackId b) {
-            const Track &x = *catalog_.find(a), &y = *catalog_.find(b);
-            return std::pair(x.disc_no, x.track_no) < std::pair(y.disc_no, y.track_no);
-        });
-        albums_.push_back(std::move(g));
-    }
-    for (auto& [key, g] : artists) {
-        g.line = count_songs(g.tracks.size());
-        artists_.push_back(std::move(g));
-    }
 }
 
 void Window::fill_home() {
@@ -932,7 +902,7 @@ void Window::fill_library() {
     } else {
         const bool artists = tab_pages_->currentIndex() == 2;
         std::vector<Card> cards;
-        for (const Group& g : artists ? artists_ : albums_)
+        for (const Group& g : artists ? s.artists : s.albums)
             if (std::any_of(g.tracks.begin(), g.tracks.end(), [&](TrackId t) { return matches(s.search[s.index.at(t)], words); }))
                 cards.push_back({g.name, g.line, {}, {g.tracks[0]}, artists, g.tracks, g.key});
         found = cards.size();
@@ -984,7 +954,7 @@ void Window::fill_songs() {
     case View::artist: {
         const bool album = view_.kind == View::album;
         kind = album ? tr("ALBUM") : tr("ARTIST");
-        for (const Group& g : album ? albums_ : artists_)
+        for (const Group& g : album ? catalog_.now().albums : catalog_.now().artists)
             if (g.key == view_.key) {
                 title = g.name;
                 tracks = g.tracks;
@@ -1190,7 +1160,7 @@ void Window::song_menu(TrackTable* table, const QPoint& at) {
         menu.addAction(table == queue_table_ ? tr("Remove from queue") : tr("Remove from playlist"), this, [&] { remove_songs(table); });
     if (one) {
         menu.addSeparator();
-        for (const Group& g : albums_)
+        for (const Group& g : catalog_.now().albums)
             if (std::find(g.tracks.begin(), g.tracks.end(), tracks[0]) != g.tracks.end()) {
                 menu.addAction(tr("Go to album"), this, [this, key = g.key] { show_group(View::album, key); });
                 break;
