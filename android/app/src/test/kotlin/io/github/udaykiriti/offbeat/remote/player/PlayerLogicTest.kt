@@ -275,6 +275,14 @@ class PlayerLogicTest {
         assertEquals("d", q.current)
     }
 
+    @Test fun rewindAfterTheEndStartsFromTheFirstSong() {
+        val q = PlayQueue<String>().apply { set(listOf("a", "b", "c"), 2) }
+        assertEquals(null, q.next())
+        q.rewind()
+        assertEquals("a", q.current)
+        assertEquals("b", q.next())
+    }
+
     @Test fun previousRestartsPastThreeSecondsOrOnTheFirstSong() {
         val q = PlayQueue<String>().apply { set(listOf("a", "b", "c"), 1) }
         assertEquals(true, q.restartsOnPrevious(3001))

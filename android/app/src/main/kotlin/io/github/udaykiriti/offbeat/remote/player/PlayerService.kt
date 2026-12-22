@@ -82,6 +82,8 @@ class PlayerService : Service() {
     private var gen = 0           // bumped by every open and by the end, so a late open is dropped
     private var foreground = false
     private var ticks = 0
+    private var artId: Long? = null              // the song [art] is, or is being loaded, for
+    private var art: android.graphics.Bitmap? = null
     // Files (history, the queue, the sync index) are read and written here, never on the main thread.
     private val disk = java.util.concurrent.Executors.newSingleThreadExecutor()
     // Songs are opened here: MediaPlayer reads the file's header on open, 250 ms on a big file, which froze the tap.
@@ -304,7 +306,7 @@ class PlayerService : Service() {
         if (p !== cur) return
         close("skipped")
         chosen = false
-        if (queue.next(user = true) == null) { release(); changed() } else open()
+        if (queue.next(user = true) == null) { queue.rewind(); release(); changed() } else open()
     }
 
     private fun completed(p: MediaPlayer) {
@@ -315,7 +317,7 @@ class PlayerService : Service() {
         chosen = false
         val n = next
         next = null
-        if (queue.next() == null) { release(); n?.release(); return changed() }
+        if (queue.next() == null) { queue.rewind(); release(); n?.release(); return changed() }  // Play then starts from the top
         if (n == null) return open()
         p.release()
         cur = n  // already playing: MediaPlayer started it the moment the last one ended
@@ -370,7 +372,12 @@ class PlayerService : Service() {
             .putString(MediaMetadata.METADATA_KEY_TITLE, s?.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, s?.artist)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, s?.album)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs).build())
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+            .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art?.takeIf { artId == s?.id }).build())
+        if (s != null && artId != s.id && !disk.isShutdown) {  // the lock screen's cover, read once per song off the main thread
+            artId = s.id; art = null
+            disk.execute { val b = runCatching { thumbnail(this, s, 512) }.getOrNull(); main.post { if (artId == s.id) { art = b; changed() } } }
+        }
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or

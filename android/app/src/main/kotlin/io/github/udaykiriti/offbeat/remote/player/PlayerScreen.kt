@@ -107,7 +107,7 @@ fun rememberPosition(): androidx.compose.runtime.State<Long> {
 
 val musicPermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
 
-private fun thumbnail(ctx: Context, s: Song, px: Int): Bitmap? =
+internal fun thumbnail(ctx: Context, s: Song, px: Int): Bitmap? =
     if (Build.VERSION.SDK_INT >= 29) try {
         ctx.contentResolver.loadThumbnail(s.uri, Size(px, px), null)
     } catch (e: java.io.IOException) {

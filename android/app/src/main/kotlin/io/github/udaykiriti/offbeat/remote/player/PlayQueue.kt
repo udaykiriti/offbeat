@@ -64,6 +64,9 @@ class PlayQueue<T>(
         return current
     }
 
+    /** Back to the first song of the play order, for Play after the queue ran out. */
+    fun rewind() { if (order.isNotEmpty()) pos = 0 }
+
     fun peekNextItem(): T? = peekNext()?.let { items[order[it]] }
 
     /** The songs after the current one, in the order they will play. */
