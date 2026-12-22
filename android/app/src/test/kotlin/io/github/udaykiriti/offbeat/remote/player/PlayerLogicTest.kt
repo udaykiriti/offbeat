@@ -8,6 +8,21 @@ import java.net.InetSocketAddress
 import kotlin.random.Random
 
 class PlayerLogicTest {
+    @Test fun historyFileSurvivesAHalfWrittenLine() {
+        val f = File.createTempFile("history", ".jsonl").apply { deleteOnExit() }
+        fun play(t: String) = PlayEvent(id = null, title = t, artist = "a", album = "b", durationMs = 1000, playedAt = 1,
+            msPlayed = 900, end = "finished", chosen = false, likedChange = null)
+        f.writeText("{\"event_id\":\"half")  // a crash in the middle of a write
+        val h = HistoryFile(f)
+        h.add(play("one"))
+        h.add(play("two"))
+        val waiting = h.oldest(10)
+        assertEquals(listOf("one", "two"), waiting.map { it.title })
+        h.remove(setOf(waiting[0].eventId))
+        assertEquals(listOf("two"), h.oldest(10).map { it.title })
+        assertFalse(f.readText().contains("half"))  // the broken line went with the first removal
+    }
+
     @Test fun countsHeardTimeWithoutPausesOrSeeks() {
         val c = PlayCounter(0, 200_000)
         assertFalse(c.counts)
