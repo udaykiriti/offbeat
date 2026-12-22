@@ -110,8 +110,8 @@ val musicPermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_
 internal fun thumbnail(ctx: Context, s: Song, px: Int): Bitmap? =
     if (Build.VERSION.SDK_INT >= 29) try {
         ctx.contentResolver.loadThumbnail(s.uri, Size(px, px), null)
-    } catch (e: java.io.IOException) {
-        null  // no cover in the file or its album
+    } catch (e: Exception) {
+        null  // no cover in the file or its album, or a damaged file
     } else MediaMetadataRetriever().run {
         try {
             setDataSource(ctx, s.uri)

@@ -276,10 +276,13 @@ class PlayerService : Service() {
     private fun load(s: Song, done: (MediaPlayer?) -> Unit) {
         if (loader.isShutdown) return
         loader.execute {
-            val p = MediaPlayer.create(this, s.uri, null, attrs, audio.generateAudioSessionId())?.apply {
-                setWakeMode(this@PlayerService, PowerManager.PARTIAL_WAKE_LOCK)
-                setOnErrorListener { mp, _, _ -> failed(mp); true }
-            }
+            // create() throws IllegalStateException on some damaged files instead of returning null; either way it will not open.
+            val p = try {
+                MediaPlayer.create(this, s.uri, null, attrs, audio.generateAudioSessionId())?.apply {
+                    setWakeMode(this@PlayerService, PowerManager.PARTIAL_WAKE_LOCK)
+                    setOnErrorListener { mp, _, _ -> failed(mp); true }
+                }
+            } catch (e: RuntimeException) { null }
             if (!main.post { done(p) }) p?.release()
         }
     }
