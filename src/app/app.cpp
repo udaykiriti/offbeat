@@ -46,20 +46,7 @@ int signal_pipe[2] = {-1, -1};
 void set_style() {
     load_resources();
     QApplication::setStyle(QStyleFactory::create("Fusion"));
-    QPalette p;
-    p.setColor(QPalette::Window, colour::window);
-    p.setColor(QPalette::Base, colour::window);
-    p.setColor(QPalette::AlternateBase, colour::panel);
-    p.setColor(QPalette::Button, colour::panel);
-    p.setColor(QPalette::ToolTipBase, colour::line);
-    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText, QPalette::BrightText}) p.setColor(role, colour::text);
-    p.setColor(QPalette::PlaceholderText, colour::dim);
-    p.setColor(QPalette::Highlight, colour::accent);
-    p.setColor(QPalette::HighlightedText, colour::on_accent);
-    p.setColor(QPalette::Link, colour::accent);
-    QApplication::setPalette(p);
-    QFile css(":/style.qss");
-    if (css.open(QIODevice::ReadOnly)) qApp->setStyleSheet(QString::fromUtf8(css.readAll()));
+    apply_palette(make_palette(Mode::dark, accent_for("offbeat", Mode::dark)));  // the window applies the chosen theme
 }
 
 int run(int argc, char** argv) {

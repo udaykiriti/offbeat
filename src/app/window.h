@@ -27,6 +27,18 @@ class QVBoxLayout;
 
 namespace offbeat {
 
+// What the library page says when it shows nothing. tab: 0 songs, 1 albums, 2 artists.
+QString library_empty_text(bool loaded, bool no_songs, int tab, const QString& search);
+
+struct Shortcut {
+    const char *keys, *what;
+};
+inline constexpr Shortcut kShortcuts[] = {
+    {"Space", "Play or pause (when not typing)"}, {"Ctrl+Right", "Next song"}, {"Ctrl+Left", "Previous song"},
+    {"Shift+Right", "Forward 5 seconds"}, {"Shift+Left", "Back 5 seconds"}, {"Ctrl+F", "Search the library"},
+    {"Esc", "Clear the search"}, {"L", "Lyrics"}, {"Alt+Left", "Back"}, {"F1", "Keyboard shortcuts"}, {"Ctrl+Q", "Quit"},
+};
+
 class Switch : public QCheckBox {
 public:
     using QCheckBox::QCheckBox;
@@ -88,6 +100,11 @@ private:
     QWidget* make_songs();
     QWidget* make_queue();
     QWidget* make_settings();
+    void make_appearance(QVBoxLayout* v);
+    void theme_changed();
+    void follow_cover();  // the accent, if it comes from the cover
+    void show_shortcuts();
+    void show_about();
     Section make_section(QVBoxLayout* to, const QString& title, const QString& hint);
     TrackTable* make_table(bool movable);
 
@@ -102,7 +119,7 @@ private:
     void show_group(View::Kind kind, const QString& key) { show_view({kind, key, 0, {}, {}, {}, {}}); }
     void show_playlist(std::int64_t id) { show_view({View::playlist, {}, id, {}, {}, {}, {}}); }
     void show_status(const QString& text, int done, int total);
-    void toast(const QString& text);
+    void toast(const QString& text, bool error = false);  // a short note at the bottom, never in the way
     void current_changed();
 
     void play_table(TrackTable* table, int row);
@@ -127,6 +144,7 @@ private:
     void guarded(const std::function<void()>& f);  // shows an error instead of ending the program
 
     Library lib_;
+    Theme theme_{qs(lib_.setting("theme_mode", "system")), qs(lib_.setting("theme_accent", "offbeat"))};
     Catalog catalog_;
     Covers covers_;
     Shared shared_{catalog_, covers_, {}, 0, false};
@@ -143,6 +161,9 @@ private:
     QStackedWidget* pages_ = nullptr;
     QButtonGroup* nav_ = nullptr;
     QListWidget* playlist_list_ = nullptr;
+    QLabel* playlists_empty_ = nullptr;
+    QWidget* library_add_ = nullptr;
+    QButtonGroup *modes_ = nullptr, *swatches_ = nullptr;
     QLabel *status_ = nullptr, *toast_ = nullptr;
     QProgressBar* progress_ = nullptr;
     PlayerBar* bar_ = nullptr;

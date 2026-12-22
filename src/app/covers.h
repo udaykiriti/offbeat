@@ -8,19 +8,16 @@
 #include <QSet>
 #include <QThreadPool>
 
+#include "app/theme.h"
 #include "core/types.h"
 
 namespace offbeat {
 
-namespace colour {  // the same values as in style.qss
-inline const QColor window{0x12, 0x14, 0x18}, panel{0x1a, 0x1d, 0x23}, hover{0x24, 0x28, 0x30}, line{0x2b, 0x30, 0x39};
-inline const QColor text{0xec, 0xe9, 0xe3}, dim{0xa6, 0xa8, 0xad}, accent{0xf2, 0xa6, 0x5a}, on_accent{0x1c, 0x13, 0x09};
-}  // namespace colour
-
 enum class Icon { home, library, heart, heart_full, queue, settings, play, pause, next, previous, shuffle, repeat, repeat_one,
                   volume, mute, plus, search, playlist, back, lyrics, equaliser };
 QPixmap icon_pixmap(Icon icon, int size, const QColor& colour, qreal dpr);
-QIcon icon(Icon i, const QColor& normal = colour::dim, const QColor& checked = colour::accent);
+// Drawn when shown, at any scale, in the colours of the theme at that moment: pass a colour:: role.
+QIcon icon(Icon i, const QColor* normal = &colour::dim, const QColor* checked = &colour::accent);
 QIcon app_icon();
 
 // A quiet pattern that is always the same for one name.
@@ -40,6 +37,8 @@ public:
     QPixmap collage(const std::vector<const Track*>& tracks, int size);
     // As a file for other programs (media keys applet); empty while there is none.
     QString file(const Track& t);
+    // The cover now on show, small: the real one once loaded, else the generated one. For the accent.
+    QImage image(const Track& t);
     static void draw(QPainter* p, const QRectF& where, const QPixmap& pixmap, qreal radius);
 
 signals:

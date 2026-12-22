@@ -33,7 +33,8 @@ sound like, and from what you play, finish and skip. No account, no streaming, n
 - **Playlist images:** choose any picture under Edit playlist; offbeat keeps its own small copy
 - **Duplicate finder:** compares how songs sound, so it finds copies with other names, tags or formats, and marks the best one
 - **Send to phone:** copies liked songs and playlists to an Android phone or USB disk, with a playlist file for each
-- **Desktop:** media keys and player controls through MPRIS, one window that opens files from your file manager
+- **Themes:** light, dark or AMOLED black, as the desktop is or always, with six accents or the colours of the cover that is playing
+- **Desktop:** media keys and player controls through MPRIS, one window that opens files from your file manager; F1 lists the keyboard shortcuts
 
 Your music files are only ever read, never changed.
 

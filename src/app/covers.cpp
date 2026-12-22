@@ -4,6 +4,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QGuiApplication>
+#include <QIconEngine>
 #include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
@@ -127,16 +128,29 @@ QPixmap icon_pixmap(Icon icon, int size, const QColor& c, qreal dpr) {
     return pixmap;
 }
 
-QIcon icon(Icon i, const QColor& normal, const QColor& checked) {
-    QIcon out;
-    for (const qreal dpr : {1.0, 2.0}) {
-        out.addPixmap(icon_pixmap(i, 24, normal, dpr), QIcon::Normal, QIcon::Off);
-        out.addPixmap(icon_pixmap(i, 24, colour::text, dpr), QIcon::Active, QIcon::Off);
-        out.addPixmap(icon_pixmap(i, 24, checked, dpr), QIcon::Normal, QIcon::On);
-        out.addPixmap(icon_pixmap(i, 24, checked, dpr), QIcon::Active, QIcon::On);
+namespace {
+class LiveIcon : public QIconEngine {
+public:
+    LiveIcon(Icon i, const QColor* normal, const QColor* checked) : icon_(i), normal_(normal), checked_(checked) {}
+    QIconEngine* clone() const override { return new LiveIcon(*this); }
+    void paint(QPainter* p, const QRect& r, QIcon::Mode mode, QIcon::State state) override {
+        const qreal dpr = p->device() ? p->device()->devicePixelRatioF() : 1;
+        p->drawPixmap(r, scaledPixmap(r.size(), mode, state, dpr));
     }
-    return out;
-}
+    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override { return scaledPixmap(size, mode, state, 1); }
+    QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override {
+        const QColor& c = mode == QIcon::Disabled ? colour::faint : state == QIcon::On ? *checked_ : mode == QIcon::Active ? colour::text : *normal_;
+        return icon_pixmap(icon_, std::min(size.width(), size.height()), c, scale);
+    }
+    QString key() const override { return QStringLiteral("offbeat"); }
+
+private:
+    Icon icon_;
+    const QColor *normal_, *checked_;
+};
+}  // namespace
+
+QIcon icon(Icon i, const QColor* normal, const QColor* checked) { return QIcon(new LiveIcon(i, normal, checked)); }
 
 QIcon app_icon() {  // as packaging/offbeat.svg
     QPixmap pixmap(256, 256);
@@ -299,6 +313,14 @@ QPixmap Covers::collage(const std::vector<const Track*>& tracks, int size) {
     const int half = (size + 1) / 2;
     for (int i = 0; i < 4; ++i) p.drawPixmap(i % 2 * (size - half), i / 2 * (size - half), get(*tracks[static_cast<std::size_t>(i)], half));
     return pixmap;
+}
+
+QImage Covers::image(const Track& t) {
+    if (const QImage* image = load(t)) return *image;
+    const QString made = "accent " + cover_name(t);  // kept, so that the same song gives the same key
+    QImage* cached = images_.object(made);
+    if (!cached) images_.insert(made, cached = new QImage(generated_cover(cover_name(t), 48)), 9);
+    return *cached;
 }
 
 QString Covers::file(const Track& t) {

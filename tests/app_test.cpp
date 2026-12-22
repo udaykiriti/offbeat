@@ -17,6 +17,7 @@
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPushButton>
+#include <QToolButton>
 #include <QTemporaryDir>
 #include <QTcpSocket>
 #include <QUrl>
@@ -32,6 +33,7 @@
 #include "app/controller.h"
 #include "app/mpris.h"
 #include "app/party.h"
+#include "app/theme.h"
 #include "app/window.h"
 #include "app/worker.h"
 #include "wav.h"
@@ -381,6 +383,94 @@ void test_window(const fs::path& dir) {
         assert(lib.playlist_image(list).empty());
     }  // closes while a song is loaded
     Window again(db, Player::Output::none);  // and at once while it is still starting
+}
+
+void test_theme(const fs::path& dir) {
+    // every mode and accent: text readable on its background, the black one truly black
+    std::printf("contrast, lowest over the accents (text/bg, secondary/variant, accent/variant, on-accent/accent):\n");
+    for (const Mode m : {Mode::light, Mode::dark, Mode::black}) {
+        double low[4] = {99, 99, 99, 99};
+        for (const Accent& a : kAccents) {
+            const Palette p = make_palette(m, accent_for(a.key, m));
+            assert(p.dark == (m != Mode::light) && (m != Mode::black || p.background == QColor(Qt::black)));
+            for (const QColor& back : {p.background, p.surface, p.surface_variant})
+                for (const QColor& fore : {p.text, p.text_secondary, p.accent}) assert(contrast(fore, back) >= 4.5);
+            assert(contrast(p.on_accent, p.accent) >= 4.5 && contrast(p.error, p.background) >= 4.5);
+            const double now[] = {contrast(p.text, p.background), contrast(p.text_secondary, p.surface_variant),
+                                  contrast(p.accent, p.surface_variant), contrast(p.on_accent, p.accent)};
+            for (int i = 0; i < 4; ++i) low[i] = std::min(low[i], now[i]);
+        }
+        std::printf("  %-5s %5.1f %5.1f %5.1f %5.1f\n", kModes[static_cast<int>(m)], low[0], low[1], low[2], low[3]);
+    }
+    assert(mode_from("black") == Mode::black && mode_from("nonsense") == Mode::system && resolved(Mode::system) != Mode::system);
+    assert(accent_for("teal", Mode::dark) == QColor(0x5fd4c4) && accent_for("cover", Mode::light) == QColor(kAccents[0].light));
+    assert(std::abs(contrast(Qt::black, Qt::white) - 21) < 0.01 && contrast(Qt::red, Qt::red) == 1);
+
+    // the cover's colour, readable on the background; grey, black and nearly grey covers keep the fallback
+    const auto filled = [](QColor c) {
+        QImage i(64, 64, QImage::Format_RGB32);
+        i.fill(c);
+        return i;
+    };
+    const QColor fallback(0x123456);
+    for (const Mode m : {Mode::dark, Mode::light, Mode::black}) {
+        const QColor back = make_palette(m, fallback).background;
+        const QColor red = cover_accent(filled(QColor(200, 20, 30)), back, fallback);
+        assert(red != fallback && contrast(red, back) >= 4.5 && (red.hslHue() < 15 || red.hslHue() > 345));
+        assert(cover_accent(filled(QColor(128, 128, 128)), back, fallback) == fallback);
+        assert(cover_accent(filled(Qt::black), back, fallback) == fallback);
+        assert(cover_accent(filled(Qt::white), back, fallback) == fallback);
+        assert(cover_accent(QImage(), back, fallback) == fallback);
+    }
+    QImage most = filled(QColor(90, 90, 90));  // grey with a blue half and a green corner: blue wins
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            if (x < 32) most.setPixelColor(x, y, QColor(20, 60, 220));
+            else if (y < 10) most.setPixelColor(x, y, QColor(30, 200, 40));
+    const QColor blue = cover_accent(most, Qt::black, fallback);
+    assert(blue.hslHue() > 200 && blue.hslHue() < 250);
+    QImage speck = filled(QColor(90, 90, 90));
+    for (int x = 0; x < 6; ++x) speck.setPixelColor(x, 0, Qt::red);  // a speck is not a colour
+    assert(cover_accent(speck, Qt::black, fallback) == fallback);
+
+    // the style sheet: every role filled in
+    assert(!qApp->styleSheet().isEmpty() && !qApp->styleSheet().contains('@'));
+    assert(style_sheet("a { color: @accent@; background: @background@ }", make_palette(Mode::black, QColor(0xf2a65a))) == "a { color: #f2a65a; background: #000000 }");
+
+    // settings: read at start, changed live from the page, remembered
+    const std::string db = dir / "theme.db";
+    {
+        Library lib(db);
+        lib.set_setting("theme_mode", "black");
+        lib.set_setting("theme_accent", "teal");
+    }
+    QIcon play = icon(Icon::play);
+    {
+        Window w(db, Player::Output::none);
+        assert(colour::window == QColor(Qt::black) && colour::accent == accent_for("teal", Mode::black));
+        const QImage dark_icon = play.pixmap(24).toImage();
+        w.go(Window::settings);
+        QPushButton* light = nullptr;
+        for (auto* b : w.findChildren<QPushButton*>())
+            if (b->text() == "Light") light = b;
+            else if (b->text() == "AMOLED black") assert(b->isChecked());
+        light->click();
+        assert(colour::window.lightnessF() > 0.9 && colour::accent == accent_for("teal", Mode::light));
+        assert(play.pixmap(24).toImage() != dark_icon);  // icons follow the theme without being made again
+        auto swatches = w.findChildren<QToolButton*>("swatch");
+        assert(swatches.size() == 7 && swatches[2]->isChecked() && !swatches[2]->accessibleName().isEmpty());
+        swatches[6]->click();  // cover colours
+        w.grab();
+    }
+    Library lib(db);
+    assert(lib.setting("theme_mode") == "light" && lib.setting("theme_accent") == "cover");
+
+    // what an empty library page says
+    assert(library_empty_text(false, true, 0, {}).contains("Loading"));
+    assert(library_empty_text(true, true, 2, "x").contains("Add the folder"));
+    assert(library_empty_text(true, false, 0, "zz top").contains("“zz top”"));
+    assert(library_empty_text(true, false, 1, {}).contains("album") && library_empty_text(true, false, 0, {}).isEmpty());
+    set_style();  // dark again, for the tests after this one
 }
 
 void test_equaliser() {
@@ -1013,6 +1103,7 @@ int main(int argc, char** argv) {
     test_gain();
     test_models(s);
     test_window(dir);
+    test_theme(dir);
     test_equaliser();
     test_duplicates(dir);
     test_phone(dir);

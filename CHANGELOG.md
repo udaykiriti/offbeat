@@ -171,3 +171,16 @@ the phone app, whose debug APK stays a week as a workflow artifact. A `v*` tag m
 Wayland and image plugins, checks that it starts, and publishes it with its SHA-256 and the CHANGELOG sections
 since the last release. Every action and linuxdeploy are pinned. The signed phone APK is still built on the
 laptop, since its key never leaves it; `docs/releasing.md` has both steps. README has a Download section.
+## Themes and polish
+Settings has an Appearance section: System, Light, Dark or AMOLED black, and an accent of offbeat orange,
+blue, teal, green, amber or rose, or "Cover colours", which takes the accent from the song that is playing
+and moves to the next one in 300 ms. The accent also tints the surfaces. Changes show at once and are
+remembered; System follows the desktop while offbeat runs. `docs/themes.md` has every colour and the
+contrast rule (text at least 4.5:1), for the phone app too. Icons are drawn when shown, sharp at any scale
+and in the colours of the moment. A first start shows a welcome with "Add music folder…" and what stays on
+this computer; an empty library, no playlists and no search results each say what to do. Errors come as a
+red note at the bottom in plain words, not a window to close. Shift+Left and Shift+Right seek 5 seconds;
+F1 or Settings → Help lists every shortcut, and About shows the version and the licences of what offbeat
+includes. Spacing follows an 8 px grid. Tests: in `app` (palettes and contrast for every mode and accent,
+the cover colour of red, grey, black, white and nearly grey covers, settings kept and applied, icons
+following the theme, what an empty library page says).

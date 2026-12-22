@@ -9,6 +9,7 @@
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QDateTime>
+#include <QGridLayout>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -52,9 +53,9 @@ QPushButton* button(const QString& text, const char* name) {
     return b;
 }
 
-QPushButton* button(const QString& text, const char* name, Icon i, const QColor& c) {
+QPushButton* button(const QString& text, const char* name, Icon i, const QColor* c) {
     auto* b = button(text, name);
-    b->setIcon(icon(i, c));
+    b->setIcon(icon(i, c, c));
     return b;
 }
 
@@ -168,7 +169,7 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
         for (auto* t : {all_songs_, song_table_, queue_table_}) t->viewport()->update();
     });
     connect(&controller_, &Controller::queue_changed, this, &Window::fill_queue);
-    connect(&controller_, &Controller::message, this, &Window::toast);
+    connect(&controller_, &Controller::message, this, [this](const QString& m) { toast(m); });
     connect(&poll_timer_, &QTimer::timeout, this, [this] {
         controller_.poll();
         bar_->tick();
@@ -199,6 +200,8 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
         if (worker_) worker_->refresh();
     });
 
+    connect(&theme_, &Theme::changed, this, &Window::theme_changed);
+    connect(&covers_, &Covers::loaded, this, &Window::follow_cover);
     const auto shortcut = [this](const QKeySequence& keys, auto f) { connect(new QShortcut(keys, this), &QShortcut::activated, this, f); };
     shortcut(Qt::Key_Space, [this] { controller_.index() < 0 ? play_anything() : controller_.toggle(); });
     shortcut(QKeySequence(Qt::CTRL | Qt::Key_F), [this] {
@@ -210,6 +213,12 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
     shortcut(Qt::CTRL | Qt::Key_Left, [this] { controller_.previous(); });
     shortcut(Qt::CTRL | Qt::Key_Right, [this] { controller_.next(); });
     shortcut(Qt::ALT | Qt::Key_Left, [this] { if (const int p = pages_->currentIndex(); p == songs || p == lyrics || p == duplicates) go(p == duplicates ? settings : back_); });
+    const auto seek_by = [this](double s) {
+        if (controller_.index() >= 0) controller_.seek(std::clamp(controller_.position() + s, 0.0, std::max(0.0, controller_.duration() - 0.5)));
+    };
+    shortcut(Qt::SHIFT | Qt::Key_Left, [seek_by] { seek_by(-5); });  // text fields keep it for selecting
+    shortcut(Qt::SHIFT | Qt::Key_Right, [seek_by] { seek_by(5); });
+    shortcut(Qt::Key_F1, [this] { show_shortcuts(); });
     shortcut(Qt::CTRL | Qt::Key_Q, [this] { close(); });
     qApp->installEventFilter(this);
 
@@ -217,7 +226,9 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
 
     worker_ = std::make_unique<Worker>(db);
     connect(worker_.get(), &Worker::ready, this, &Window::apply);
-    connect(worker_.get(), &Worker::failed, this, &Window::toast);
+    connect(worker_.get(), &Worker::failed, this, [this](const QString& why) {
+        toast(tr("Your music could not be read: %1. offbeat tries again at the next scan.").arg(why), true);
+    });
     connect(worker_.get(), &Worker::scanning, this, [this](int done, int total) {
         show_status(total ? tr("Reading tags, %1 of %2").arg(done).arg(total) : tr("Looking for music…"), done, total);
     });
@@ -259,11 +270,11 @@ QWidget* Window::make_sidebar() {
     side->setObjectName("sidebar");
     side->setFixedWidth(232);
     auto* v = new QVBoxLayout(side);
-    v->setContentsMargins(14, 20, 14, 14);
-    v->setSpacing(3);
+    v->setContentsMargins(16, 24, 16, 16);
+    v->setSpacing(4);
     auto* brand = new QHBoxLayout;
-    brand->setContentsMargins(10, 0, 0, 0);
-    brand->setSpacing(10);
+    brand->setContentsMargins(8, 0, 0, 0);
+    brand->setSpacing(8);
     auto* logo = new QLabel;
     logo->setPixmap(app_icon().pixmap(QSize(30, 30), devicePixelRatioF()));
     brand->addWidget(logo);
@@ -272,7 +283,7 @@ QWidget* Window::make_sidebar() {
     v->addSpacing(16);
     nav_ = new QButtonGroup(this);
     const auto add = [&](int id, Icon i, const QString& text) {
-        auto* b = button(text, "nav", i, colour::dim);
+        auto* b = button(text, "nav", i, &colour::dim);
         b->setIconSize({20, 20});
         b->setCheckable(true);
         nav_->addButton(b, id);
@@ -288,7 +299,7 @@ QWidget* Window::make_sidebar() {
         if (id == kLikedButton) show_group(View::liked, {});
         else go(static_cast<Page>(id));
     });
-    v->addSpacing(18);
+    v->addSpacing(16);
     auto* row = new QHBoxLayout;
     row->addWidget(label(tr("Playlists"), "sidehead"), 1);
     auto* plus = tool_button(Icon::plus, tr("New playlist or import"), 18);
@@ -312,6 +323,10 @@ QWidget* Window::make_sidebar() {
     connect(playlist_list_, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
         if (const auto* i = playlist_list_->itemAt(at)) playlist_menu(i->data(Qt::UserRole).toLongLong(), playlist_list_->viewport()->mapToGlobal(at));
     });
+    playlists_empty_ = label(tr("No playlists yet. Click + to make one, or right-click songs and choose “Add to playlist”."), "status");
+    playlists_empty_->setWordWrap(true);
+    playlists_empty_->setContentsMargins(6, 0, 0, 0);
+    v->addWidget(playlists_empty_);
     v->addWidget(playlist_list_, 1);
     status_ = label({}, "status");
     status_->setWordWrap(true);
@@ -345,35 +360,38 @@ QWidget* Window::make_home() {
     auto* page = new QWidget;
     page->setObjectName("page");
     auto* v = new QVBoxLayout(page);
-    v->setContentsMargins(22, 26, 12, 10);
+    v->setContentsMargins(24, 24, 16, 8);
     v->setSpacing(2);
     greeting_ = label({}, "title");
-    greeting_->setContentsMargins(10, 0, 0, 14);
+    greeting_->setContentsMargins(8, 0, 0, 16);
     v->addWidget(greeting_);
 
     welcome_ = new QFrame;
     welcome_->setObjectName("welcome");
     auto* w = new QVBoxLayout(welcome_);
-    w->setContentsMargins(28, 26, 28, 28);
-    w->setSpacing(10);
-    w->addWidget(label(tr("Where is your music?"), "section"));
-    auto* text = label(tr("offbeat plays the music files you already have. It listens to them on this computer to find songs that go together. "
-                          "Your files are never changed, and nothing leaves this computer."), "dim");
+    w->setContentsMargins(32, 24, 32, 32);
+    w->setSpacing(8);
+    w->addWidget(label(tr("Welcome to offbeat"), "section"));
+    auto* text = label(tr("offbeat plays the music files you already have, and listens to them to find songs that go together.\n"
+                          "Daily mixes, radio and lyrics follow by themselves once it knows your songs."), "dim");
     text->setWordWrap(true);
     w->addWidget(text);
+    auto* privacy = label(tr("It works offline: your files are never changed, and nothing leaves this computer."), "dim");
+    privacy->setWordWrap(true);
+    w->addWidget(privacy);
     auto* row = new QHBoxLayout;
     row->setSpacing(10);
     const QString music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation), at_home = QDir::homePath() + '/';
     if (music.size() > at_home.size() && QDir(music).exists()) {  // without the setting it is the home folder itself
-        auto* use = button(tr("Use %1").arg(music.startsWith(at_home) ? "~/" + music.mid(at_home.size()) : music), "primary", Icon::library, colour::on_accent);
+        auto* use = button(tr("Use %1").arg(music.startsWith(at_home) ? "~/" + music.mid(at_home.size()) : music), "primary", Icon::library, &colour::on_accent);
         connect(use, &QPushButton::clicked, this, [this, music] { set_folders({music}); });
         row->addWidget(use);
     }
-    auto* other = button(tr("Choose a folder…"), "secondary", Icon::plus, colour::text);
+    auto* other = button(tr("Add music folder…"), "secondary", Icon::plus, &colour::text);
     connect(other, &QPushButton::clicked, this, &Window::choose_folder);
     row->addWidget(other);
     row->addStretch();
-    w->addSpacing(8);
+    w->addSpacing(16);
     w->addLayout(row);
     v->addWidget(welcome_);
 
@@ -432,12 +450,12 @@ TrackTable* Window::make_table(bool movable) {
 QWidget* Window::make_library() {
     auto* page = new QWidget;
     auto* v = new QVBoxLayout(page);
-    v->setContentsMargins(24, 26, 12, 0);
-    v->setSpacing(14);
+    v->setContentsMargins(24, 24, 16, 0);
+    v->setSpacing(16);
     auto* top = new QHBoxLayout;
-    top->setContentsMargins(8, 0, 12, 0);
+    top->setContentsMargins(8, 0, 8, 0);
     top->addWidget(label(tr("Library"), "title"));
-    top->addSpacing(20);
+    top->addSpacing(24);
     tabs_ = new QButtonGroup(this);
     const QString names[] = {tr("Songs"), tr("Albums"), tr("Artists")};
     for (int i = 0; i < 3; ++i) {
@@ -447,7 +465,7 @@ QWidget* Window::make_library() {
         top->addWidget(b);
     }
     tabs_->button(0)->setChecked(true);
-    top->addSpacing(20);
+    top->addSpacing(24);
     top->addStretch(1);
     search_ = new QLineEdit;
     search_->setPlaceholderText(tr("Search title, artist or album"));
@@ -464,10 +482,20 @@ QWidget* Window::make_library() {
     artist_cards_ = new CardView(shared_, false, false);
     artist_cards_->setAccessibleName(tr("Artists"));
     library_empty_ = label({}, "empty");
+    library_empty_->setWordWrap(true);
+    auto* add = button(tr("Add music folder…"), "primary", Icon::plus, &colour::on_accent);
+    connect(add, &QPushButton::clicked, this, &Window::choose_folder);
+    library_add_ = new QWidget;
+    auto* add_row = new QHBoxLayout(library_add_);
+    add_row->setContentsMargins(8, 0, 0, 0);
+    add_row->addWidget(add);
+    add_row->addStretch();
     tab_pages_ = new QStackedWidget;
     for (QWidget* w : std::initializer_list<QWidget*>{all_songs_, album_cards_, artist_cards_}) tab_pages_->addWidget(w);
     v->addWidget(library_empty_);
+    v->addWidget(library_add_);
     v->addWidget(tab_pages_, 1);
+    v->addStretch();
     connect(tabs_, &QButtonGroup::idClicked, this, [this](int i) {
         tab_pages_->setCurrentIndex(i);
         fill_library();
@@ -492,10 +520,10 @@ QWidget* Window::make_library() {
 QWidget* Window::make_songs() {
     auto* page = new QWidget;
     auto* v = new QVBoxLayout(page);
-    v->setContentsMargins(24, 18, 12, 0);
+    v->setContentsMargins(24, 16, 16, 0);
     v->setSpacing(16);
     auto* head = new QHBoxLayout;
-    head->setSpacing(20);
+    head->setSpacing(24);
     auto* back = tool_button(Icon::back, tr("Back (Alt+Left)"), 22);
     connect(back, &QToolButton::clicked, this, [this] { go(back_); });
     head->addWidget(back, 0, Qt::AlignTop);
@@ -512,12 +540,12 @@ QWidget* Window::make_songs() {
     head_line_ = label({}, "dim");
     head_line_->setWordWrap(true);
     for (QWidget* w : std::initializer_list<QWidget*>{head_kind_, head_title_, head_line_}) words->addWidget(w);
-    words->addSpacing(12);
+    words->addSpacing(16);
     auto* row = new QHBoxLayout;
-    row->setSpacing(10);
-    head_play_ = button(tr("Play"), "primary", Icon::play, colour::on_accent);
-    head_shuffle_ = button(tr("Shuffle"), "secondary", Icon::shuffle, colour::text);
-    head_more_ = button(tr("Edit playlist"), "secondary", Icon::playlist, colour::text);
+    row->setSpacing(8);
+    head_play_ = button(tr("Play"), "primary", Icon::play, &colour::on_accent);
+    head_shuffle_ = button(tr("Shuffle"), "secondary", Icon::shuffle, &colour::text);
+    head_more_ = button(tr("Edit playlist"), "secondary", Icon::playlist, &colour::text);
     for (auto* b : {head_play_, head_shuffle_, head_more_}) row->addWidget(b);
     row->addStretch();
     words->addLayout(row);
@@ -542,10 +570,10 @@ QWidget* Window::make_songs() {
 QWidget* Window::make_queue() {
     auto* page = new QWidget;
     auto* v = new QVBoxLayout(page);
-    v->setContentsMargins(24, 26, 12, 0);
-    v->setSpacing(14);
+    v->setContentsMargins(24, 24, 16, 0);
+    v->setSpacing(16);
     auto* top = new QHBoxLayout;
-    top->setContentsMargins(8, 0, 12, 0);
+    top->setContentsMargins(8, 0, 8, 0);
     top->addWidget(label(tr("Playing next"), "title"));
     top->addStretch();
     queue_clear_ = button(tr("Clear"), "secondary");
@@ -563,10 +591,10 @@ QWidget* Window::make_queue() {
 QWidget* Window::make_settings() {
     auto* page = new QWidget;
     auto* v = new QVBoxLayout(page);
-    v->setContentsMargins(32, 26, 32, 20);
-    v->setSpacing(10);
+    v->setContentsMargins(32, 24, 32, 32);
+    v->setSpacing(8);
     v->addWidget(label(tr("Settings"), "title"));
-    v->addSpacing(10);
+    v->addSpacing(16);
     v->addWidget(label(tr("Music folders"), "section"));
     folder_list_ = new QListWidget;
     folder_list_->setObjectName("folders");
@@ -575,8 +603,8 @@ QWidget* Window::make_settings() {
     folder_list_->addItems(folders());
     v->addWidget(folder_list_);
     auto* row = new QHBoxLayout;
-    row->setSpacing(10);
-    auto* add = button(tr("Add folder…"), "secondary", Icon::plus, colour::text);
+    row->setSpacing(8);
+    auto* add = button(tr("Add folder…"), "secondary", Icon::plus, &colour::text);
     auto* remove = button(tr("Remove"), "secondary");
     auto* rescan = button(tr("Scan again"), "secondary");
     auto* twins = button(tr("Find duplicates…"), "secondary");
@@ -600,7 +628,9 @@ QWidget* Window::make_settings() {
     });
     connect(rescan, &QPushButton::clicked, this, [this] { set_folders(folders()); });
 
-    v->addSpacing(22);
+    v->addSpacing(24);
+    make_appearance(v);
+    v->addSpacing(24);
     v->addWidget(label(tr("Playback"), "section"));
     auto* fade = new QHBoxLayout;
     fade->setSpacing(16);
@@ -646,7 +676,7 @@ QWidget* Window::make_settings() {
     add_switch(tr("Autoplay"), tr("Goes on with similar songs when the queue ends"), "autoplay", [this](bool on) { controller_.set_autoplay(on); });
 
     // Party mode: off at every start, never remembered.
-    v->addSpacing(22);
+    v->addSpacing(24);
     v->addWidget(label(tr("Party"), "section"));
     auto* party = new Switch(tr("Party mode"));
     const QString party_hint = tr("Friends on this Wi-Fi add songs to the queue from their phone's browser");
@@ -669,7 +699,7 @@ QWidget* Window::make_settings() {
     });
 
     // The phone app: remembered, since a paired phone is meant to stay paired.
-    v->addSpacing(22);
+    v->addSpacing(24);
     v->addWidget(label(tr("Phone app"), "section"));
     auto* phones = new Switch(tr("Phone app"));
     const QString phones_hint = tr("The offbeat app on your phone controls this player, copies songs over Wi-Fi and sends back what it played");
@@ -683,7 +713,7 @@ QWidget* Window::make_settings() {
     paired->setFixedHeight(90);
     v->addWidget(paired);
     auto* phone_row = new QHBoxLayout;
-    phone_row->setSpacing(10);
+    phone_row->setSpacing(8);
     auto* pair = button(tr("Pair phone"), "secondary");
     auto* unpair = button(tr("Remove"), "secondary");
     phone_row->addWidget(pair);
@@ -737,7 +767,7 @@ QWidget* Window::make_settings() {
         auto* how = button(tr("Show how"), "secondary");
         wall_row->addWidget(how);
         wall_row->addStretch();
-        v->addSpacing(12);
+        v->addSpacing(8);
         v->addLayout(wall_row);
         connect(how, &QPushButton::clicked, this, [this] {
             QDialog d(this);
@@ -760,8 +790,27 @@ QWidget* Window::make_settings() {
             d.exec();
         });
     }
+    v->addSpacing(24);
+    v->addWidget(label(tr("Help"), "section"));
+    auto* help = new QHBoxLayout;
+    help->setSpacing(8);
+    auto* keys = button(tr("Keyboard shortcuts (F1)"), "secondary");
+    auto* about = button(tr("About offbeat"), "secondary");
+    connect(keys, &QPushButton::clicked, this, &Window::show_shortcuts);
+    connect(about, &QPushButton::clicked, this, &Window::show_about);
+    help->addWidget(keys);
+    help->addWidget(about);
+    help->addStretch();
+    v->addLayout(help);
     v->addStretch();
-    return page;
+    auto* scroll = new QScrollArea;  // more than fits on a small screen
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setFocusPolicy(Qt::NoFocus);
+    page->setObjectName("page");
+    scroll->setWidget(page);
+    return scroll;
 }
 
 // --- navigation and contents ------------------------------------------------------------------------------------
@@ -887,8 +936,9 @@ void Window::fill_library() {
         (artists ? artist_cards_ : album_cards_)->show_cards(std::move(cards));
     }
     library_empty_->setVisible(found == 0);
-    library_empty_->setText(!loaded_ ? tr("Loading…") : s.tracks.empty() ? tr("Your library is empty. Add a music folder in the settings.")
-                            : words.isEmpty() ? tr("None of your songs names an album.") : tr("Nothing matches “%1”.").arg(search_->text().trimmed()));
+    tab_pages_->setVisible(found != 0);  // no headings over nothing
+    library_empty_->setText(library_empty_text(loaded_, s.tracks.empty(), tab_pages_->currentIndex(), words.isEmpty() ? QString() : search_->text().trimmed()));
+    library_add_->setVisible(loaded_ && s.tracks.empty());
 }
 
 void Window::show_view(View v) {
@@ -999,6 +1049,7 @@ void Window::fill_queue() {
 
 void Window::fill_playlists() {
     playlists_ = lib_.playlists();
+    playlists_empty_->setVisible(playlists_.empty());
     const QSignalBlocker quiet(playlist_list_);
     playlist_list_->clear();
     for (const Playlist& p : playlists_) {
@@ -1039,14 +1090,21 @@ void Window::show_status(const QString& text, int done, int total) {
     progress_->setValue(done);
 }
 
-void Window::toast(const QString& text) {
+void Window::toast(const QString& text, bool error) {
+    toast_->setProperty("error", error);
+    toast_->style()->unpolish(toast_);
+    toast_->style()->polish(toast_);
+    toast_->setWordWrap(false);
     toast_->setText(text);
     toast_->adjustSize();
-    toast_->resize(std::min(toast_->width(), width() - 80), toast_->height());
+    if (toast_->width() > width() - 80) {  // long: wrapped over two lines or more
+        toast_->setWordWrap(true);
+        toast_->resize(width() - 80, toast_->heightForWidth(width() - 80));
+    }
     toast_->move((width() - toast_->width()) / 2, height() - bar_->height() - toast_->height() - 18);
     toast_->raise();
     toast_->show();
-    toast_timer_.start(5000);
+    toast_timer_.start(error ? 8000 : 5000);
 }
 
 void Window::current_changed() {
@@ -1055,6 +1113,7 @@ void Window::current_changed() {
     setWindowTitle(t ? QString("%1 – %2").arg(qs(t->title), artist_of(*t)) : QString("offbeat"));
     bar_->show_song();
     lyrics_->show_song();
+    follow_cover();
     for (auto* v : std::initializer_list<QAbstractItemView*>{all_songs_, song_table_, queue_table_, on_repeat_.cards, discover_.cards, rediscover_.cards})
         v->viewport()->update();
 }
@@ -1065,7 +1124,7 @@ void Window::guarded(const std::function<void()>& f) {
     try {
         f();
     } catch (const std::exception& e) {
-        toast(QString::fromUtf8(e.what()));
+        toast(tr("The library could not be read or saved: %1. Your music files are not affected.").arg(QString::fromUtf8(e.what())), true);
     }
 }
 
@@ -1382,6 +1441,168 @@ bool Window::eventFilter(QObject* o, QEvent* e) {
         return true;
     }
     return QMainWindow::eventFilter(o, e);
+}
+
+// --- appearance and help ----------------------------------------------------------------------------------------
+
+QString library_empty_text(bool loaded, bool no_songs, int tab, const QString& search) {
+    if (!loaded) return QObject::tr("Loading your library…");
+    if (no_songs) return QObject::tr("Your library is empty. Add the folder where your music is, and offbeat finds the songs in it.");
+    if (!search.isEmpty()) return QObject::tr("Nothing matches “%1”. Try fewer words, or part of a title, artist or album.").arg(search);
+    return tab == 1 ? QObject::tr("None of your songs names an album.") : QString();
+}
+
+namespace {
+
+QIcon swatch(const QString& key, Mode mode) {
+    QIcon out;
+    for (const qreal dpr : {1.0, 2.0, 3.0}) {
+        QPixmap pixmap(QSize(24, 24) * dpr);
+        pixmap.setDevicePixelRatio(dpr);
+        pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        if (key == "cover") {  // a little of every accent
+            for (int i = 0; i < 4; ++i) {
+                p.setBrush(accent_for(kAccents[(i + 1) % std::size(kAccents)].key, mode));
+                p.drawPie(QRectF(1, 1, 22, 22), i * 90 * 16, 90 * 16);
+            }
+        } else {
+            p.setBrush(accent_for(key, mode));
+            p.drawEllipse(QRectF(1, 1, 22, 22));
+        }
+        out.addPixmap(pixmap);
+    }
+    return out;
+}
+
+}  // namespace
+
+void Window::make_appearance(QVBoxLayout* v) {
+    v->addWidget(label(tr("Appearance"), "section"));
+    auto* row = new QHBoxLayout;
+    row->setSpacing(8);
+    modes_ = new QButtonGroup(this);
+    const QString names[] = {tr("System"), tr("Light"), tr("Dark"), tr("AMOLED black")};
+    for (int i = 0; i < 4; ++i) {
+        auto* b = button(names[i], "tab");
+        b->setCheckable(true);
+        b->setChecked(mode_from(theme_.mode()) == static_cast<Mode>(i));
+        b->setToolTip(i == 0 ? tr("Light or dark, as your desktop is") : i == 3 ? tr("True black, for OLED screens") : QString());
+        modes_->addButton(b, i);
+        row->addWidget(b);
+    }
+    row->addStretch();
+    v->addLayout(row);
+    auto* colours = new QHBoxLayout;
+    colours->setSpacing(8);
+    swatches_ = new QButtonGroup(this);
+    QStringList keys;
+    for (const Accent& a : kAccents) keys << a.key;
+    keys << "cover";
+    for (int i = 0; i < keys.size(); ++i) {
+        auto* b = new QToolButton;
+        b->setObjectName("swatch");
+        b->setCheckable(true);
+        b->setIconSize({24, 24});
+        b->setFixedSize(36, 36);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setFocusPolicy(Qt::TabFocus);
+        const QString name = i < static_cast<int>(std::size(kAccents)) ? tr(kAccents[i].name) : tr("Cover colours: the accent follows the playing song's cover");
+        b->setToolTip(name);
+        b->setAccessibleName(i == 0 ? tr("offbeat orange") : name);
+        b->setProperty("key", keys[i]);
+        b->setChecked(theme_.accent() == keys[i] || (i == 0 && !keys.contains(theme_.accent())));
+        swatches_->addButton(b, i);
+        colours->addWidget(b);
+    }
+    colours->addStretch();
+    v->addLayout(colours);
+    auto* about = label(tr("The accent also tints the surfaces. “Cover colours” takes it from the song that is playing."), "dim");
+    about->setWordWrap(true);
+    v->addWidget(about);
+    const auto use = [this] {
+        const QString mode = kModes[std::max(0, modes_->checkedId())], accent = swatches_->checkedButton()->property("key").toString();
+        theme_.set(mode, accent);
+        guarded([&] {
+            lib_.set_setting("theme_mode", mode.toStdString());
+            lib_.set_setting("theme_accent", accent.toStdString());
+        });
+        follow_cover();
+    };
+    connect(modes_, &QButtonGroup::idClicked, this, use);
+    connect(swatches_, &QButtonGroup::idClicked, this, use);
+    theme_changed();
+}
+
+void Window::theme_changed() {
+    if (swatches_)
+        for (QAbstractButton* b : swatches_->buttons()) b->setIcon(swatch(b->property("key").toString(), mode_from(theme_.mode())));
+    if (!bar_) return;  // still building
+    fill_playlists();  // drawn once, in the colours of then
+    bar_->show_song();
+    for (QWidget* w : QApplication::allWidgets()) w->update();
+}
+
+void Window::follow_cover() {
+    if (theme_.accent() != "cover") return;
+    const Track* t = controller_.track();
+    theme_.set_cover(t ? covers_.image(*t) : QImage());
+}
+
+void Window::show_shortcuts() {
+    QDialog d(this);
+    d.setWindowTitle(tr("Keyboard shortcuts"));
+    auto* grid = new QGridLayout(&d);
+    grid->setContentsMargins(24, 24, 24, 24);
+    grid->setHorizontalSpacing(24);
+    grid->setVerticalSpacing(8);
+    int row = 0;
+    for (const Shortcut& s : kShortcuts) {
+        auto* keys = label(QKeySequence(QString::fromLatin1(s.keys)).toString(QKeySequence::NativeText), "keys");
+        if (keys->text().isEmpty()) keys->setText(QString::fromLatin1(s.keys));
+        grid->addWidget(keys, row, 0);
+        grid->addWidget(label(tr(s.what), "plain"), row++, 1);
+    }
+    auto* close = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(close, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    grid->addWidget(close, row, 0, 1, 2);
+    d.exec();
+}
+
+void Window::show_about() {
+    QDialog d(this);
+    d.setWindowTitle(tr("About offbeat"));
+    auto* v = new QVBoxLayout(&d);
+    v->setContentsMargins(32, 24, 32, 24);
+    v->setSpacing(8);
+    auto* logo = new QLabel;
+    logo->setPixmap(app_icon().pixmap(QSize(64, 64), devicePixelRatioF()));
+    v->addWidget(logo, 0, Qt::AlignHCenter);
+    auto* name = label(tr("offbeat %1").arg(QStringLiteral(OFFBEAT_VERSION)), "section");
+    name->setAlignment(Qt::AlignHCenter);
+    v->addWidget(name);
+    auto* what = label(tr("An offline music player that picks songs from your own library.\nNothing leaves this computer."), "dim");
+    what->setAlignment(Qt::AlignHCenter);
+    v->addWidget(what);
+    v->addSpacing(8);
+    auto* licences = new QLabel(tr(
+        "<p>offbeat is free software under the <a href='https://github.com/udaykiriti/offbeat/blob/main/LICENSE'>MIT licence</a>.</p>"
+        "<p>It includes:</p><ul>"
+        "<li><a href='https://sqlite.org/copyright.html'>SQLite</a>: public domain</li>"
+        "<li><a href='https://taglib.org'>TagLib</a>: LGPL 2.1 or MPL 1.1</li>"
+        "<li><a href='https://miniaud.io'>miniaudio</a>: public domain or MIT-0</li>"
+        "<li><a href='https://github.com/nothings/stb'>stb_vorbis</a>: public domain or MIT</li>"
+        "<li><a href='https://www.qt.io/licensing'>Qt</a>: LGPL 3</li></ul>"));
+    licences->setTextFormat(Qt::RichText);
+    licences->setOpenExternalLinks(true);
+    licences->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    v->addWidget(licences);
+    auto* close = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(close, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    v->addWidget(close);
+    d.exec();
 }
 
 }  // namespace offbeat

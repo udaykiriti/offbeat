@@ -230,7 +230,7 @@ void PlayerBar::show_liked() {
 
 void PlayerBar::show_state() {
     const bool on = controller_.playing();
-    play_->setIcon(icon(on ? Icon::pause : Icon::play, colour::on_accent, colour::on_accent));
+    play_->setIcon(icon(on ? Icon::pause : Icon::play, &colour::on_accent, &colour::on_accent));
     play_->setToolTip(on ? tr("Pause (Space)") : tr("Play (Space)"));
     play_->setAccessibleName(on ? tr("Pause") : tr("Play"));
     shuffle_->setChecked(controller_.shuffle());

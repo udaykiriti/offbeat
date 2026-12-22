@@ -137,7 +137,7 @@ void LyricsText::paintEvent(QPaintEvent*) {
     for (std::size_t i = 0; i < places_.size(); ++i) {
         if (!places_[i].intersects(shown)) continue;
         const int n = static_cast<int>(i);
-        p.setPen(!lyrics_.synced || n == line_ ? colour::text : n == hovered_ ? colour::dim : QColor(0x7c, 0x80, 0x88));
+        p.setPen(!lyrics_.synced || n == line_ ? colour::text : n == hovered_ ? colour::dim : colour::faint);
         const QString text = qs(lyrics_.lines[i].text);
         p.drawText(places_[i], kWrap, text.isEmpty() && lyrics_.synced && n == line_ ? QStringLiteral("♪") : text);
     }
