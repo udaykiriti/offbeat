@@ -60,6 +60,12 @@ class SyncService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        val app = applicationContext
+        onHomeNetwork = { onWifi(app) }  // also when the app's screen never ran in this process
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == CANCEL) {
             if (worker == null) stopSelf() else {

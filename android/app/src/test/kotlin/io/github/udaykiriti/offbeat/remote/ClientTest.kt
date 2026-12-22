@@ -144,4 +144,17 @@ class ClientTest {
             assertEquals("pair again", e.message)
         }
     }
+
+    @Test
+    fun nothingLeavesOffTheHomeNetwork() {
+        onHomeNetwork = { false }  // say the phone fell back to mobile data
+        try {
+            client().state(); fail()
+        } catch (e: java.io.IOException) {
+            assertFalse(e is ApiException)
+        } finally {
+            onHomeNetwork = { true }
+        }
+        assertTrue(seen.isEmpty())
+    }
 }

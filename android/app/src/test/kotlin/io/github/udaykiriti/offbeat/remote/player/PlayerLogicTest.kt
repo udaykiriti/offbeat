@@ -123,4 +123,74 @@ class PlayerLogicTest {
         assertEquals(mapOf(11L to true, 13L to false),
             mergeLikes(setOf(1L, 2L, 7L), rows, { changed[it] ?: 0 }, asked = 1000))
     }
+
+    private fun events(n: Int, title: String) = (1..n).map { PlayEvent(id = null, title = title, artist = "a", album = "b",
+        durationMs = 1, playedAt = it.toLong(), msPlayed = 1, end = "finished", chosen = true, likedChange = null) }.toMutableList()
+
+    private fun storeOf(list: MutableList<PlayEvent>) = object : HistoryStore {
+        override fun oldest(n: Int) = list.take(n)
+        override fun remove(eventIds: Set<String>) { list.removeAll { it.eventId in eventIds } }
+    }
+
+    @Test fun historyBatchesStayUnder256KiB() {
+        // offbeat answers 413 to a body over 256 KiB; 500 entries with long titles are bigger than that.
+        val list = events(500, "é".repeat(400))
+        list.add(1, events(1, "x".repeat(300 shl 10)).single())  // one entry no request can ever carry
+        val bodies = mutableListOf<Int>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/history") { x ->
+            val size = x.requestBody.readBytes().size
+            val ok = size <= 256 shl 10
+            if (ok) bodies += size
+            val answer = (if (ok) "{\"accepted\":1,\"duplicate\":0}" else "{\"error\":\"Body too large\"}").toByteArray()
+            x.sendResponseHeaders(if (ok) 200 else 413, answer.size.toLong())
+            x.responseBody.use { it.write(answer) }
+        }
+        server.start()
+        try {
+            assertTrue(HistorySender("http://127.0.0.1:${server.address.port}", "tok", storeOf(list)).sendAll())
+            assertTrue(list.isEmpty())
+            assertTrue(bodies.size >= 2)
+        } finally { server.stop(0) }
+    }
+
+    @Test fun historyNeverFollowsRedirects() {
+        val list = events(3, "t")
+        var elsewhere = 0
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/history") { x ->
+            x.requestBody.readBytes()
+            x.responseHeaders.add("Location", "http://127.0.0.1:${server.address.port}/elsewhere")
+            x.sendResponseHeaders(302, -1); x.close()
+        }
+        server.createContext("/elsewhere") { x ->
+            elsewhere++
+            val answer = "{}".toByteArray()
+            x.sendResponseHeaders(200, answer.size.toLong()); x.responseBody.use { it.write(answer) }
+        }
+        server.start()
+        try {
+            assertFalse(HistorySender("http://127.0.0.1:${server.address.port}", "tok", storeOf(list)).sendAll())
+            assertEquals(0, elsewhere)    // the token went nowhere else
+            assertEquals(3, list.size)    // and nothing was taken for sent
+        } finally { server.stop(0) }
+    }
+
+    @Test fun historyStaysOffTheHomeNetwork() {
+        val list = events(2, "t")
+        var calls = 0
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/history") { x ->
+            calls++
+            val answer = "{\"accepted\":2,\"duplicate\":0}".toByteArray()
+            x.sendResponseHeaders(200, answer.size.toLong()); x.responseBody.use { it.write(answer) }
+        }
+        server.start()
+        io.github.udaykiriti.offbeat.remote.onHomeNetwork = { false }
+        try {
+            assertFalse(HistorySender("http://127.0.0.1:${server.address.port}", "tok", storeOf(list)).sendAll())
+        } finally { io.github.udaykiriti.offbeat.remote.onHomeNetwork = { true }; server.stop(0) }
+        assertEquals(0, calls)
+        assertEquals(2, list.size)
+    }
 }

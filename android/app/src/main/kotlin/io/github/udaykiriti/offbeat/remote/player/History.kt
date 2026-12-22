@@ -36,21 +36,28 @@ interface HistoryStore {
 
 // Sends the store to offbeat in batches; an entry leaves the store only after offbeat answered 200.
 class HistorySender(private val baseUrl: String, private val token: String, private val store: HistoryStore) {
-    companion object { const val BATCH = 500 }
+    companion object { const val BATCH = 500; const val MAX_BYTES = 256 shl 10 }
 
     // True when everything went; false at the first failure, leaving the rest for the next try.
     fun sendAll(): Boolean {
         while (true) {
-            val batch = store.oldest(BATCH)
-            if (batch.isEmpty()) return true
+            val oldest = store.oldest(BATCH)
+            if (oldest.isEmpty()) return true
+            // offbeat takes at most 256 KiB a request: long tags make 500 entries bigger than that.
+            var bytes = "{\"entries\":[]}".length
+            val batch = oldest.takeWhile { bytes += it.json().toByteArray().size + 1; bytes <= MAX_BYTES }
+            // An entry no request can carry would hold back every later one; it could never be taken.
+            if (batch.isEmpty()) { store.remove(setOf(oldest[0].eventId)); continue }
             if (!post(batch)) return false
             store.remove(batch.map { it.eventId }.toSet())
         }
     }
 
     private fun post(batch: List<PlayEvent>): Boolean = try {
+        if (!io.github.udaykiriti.offbeat.remote.onHomeNetwork()) throw java.io.IOException("not on Wi-Fi")
         val c = URL("$baseUrl/api/history").openConnection() as HttpURLConnection
         c.connectTimeout = 5000; c.readTimeout = 15000
+        c.instanceFollowRedirects = false  // a redirect must not carry the token, or the entries, elsewhere
         c.requestMethod = "POST"; c.doOutput = true
         c.setRequestProperty("Authorization", "Bearer $token")
         c.setRequestProperty("Content-Type", "application/json")

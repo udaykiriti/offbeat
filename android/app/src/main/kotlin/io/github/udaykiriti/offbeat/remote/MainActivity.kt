@@ -46,6 +46,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val app = applicationContext
+        onHomeNetwork = { SyncService.onWifi(app) }
         setContent { OffbeatTheme { App() } }
         HistoryUpload.sendSoon(this)
     }

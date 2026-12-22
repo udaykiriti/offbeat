@@ -66,6 +66,12 @@ fun parseState(o: JSONObject): State? {
     )
 }
 
+/**
+ * Whether the phone is on Wi-Fi (or cable) right now; set by the app. A private address reached over mobile data
+ * is the carrier's network, not home, so no request leaves then, token or not.
+ */
+@Volatile var onHomeNetwork: () -> Boolean = { true }
+
 /** Blocking calls to offbeat's LAN server; run them off the main thread. */
 class Client(private val baseUrl: String, var token: String? = null) {
 
@@ -143,6 +149,7 @@ class Client(private val baseUrl: String, var token: String? = null) {
         JSONObject(String(fetch(method, path, body?.toString(), limit), Charsets.UTF_8))
 
     private fun open(method: String, path: String): HttpURLConnection {
+        if (!onHomeNetwork()) throw IOException("not on Wi-Fi")
         val c = URL(baseUrl + path).openConnection() as HttpURLConnection
         c.requestMethod = method
         c.connectTimeout = 3000
