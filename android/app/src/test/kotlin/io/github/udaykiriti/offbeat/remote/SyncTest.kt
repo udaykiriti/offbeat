@@ -124,6 +124,15 @@ class SyncTest {
         assertEquals("AC_DC_ Live_ _1_ _x_ ___", safeName("AC/DC: Live? <1> \"x\" *|\\ ..  "))
         assertEquals("_", safeName("..."))
         assertEquals("a_b", safeName("a\tb"))
+        // As phone.cpp's safe_name: at most 240 bytes of UTF-8, the extension kept, no character split.
+        val long = "x".repeat(247) + ".flac"                                // 252 bytes
+        assertEquals("x".repeat(235) + ".flac", safeName(long))
+        val utf = "é".repeat(150)                                           // 300 bytes, no extension
+        assertEquals("é".repeat(120), safeName(utf))
+        val odd = "a" + "é".repeat(150) + ".mp3"                            // the cut falls inside an é
+        assertEquals("a" + "é".repeat(117) + ".mp3", safeName(odd))
+        assertEquals(240, safeName("y".repeat(300)).toByteArray().size)
+        assertEquals("a".repeat(240), safeName("a".repeat(240)))
         val c = client().syncCatalog()
         val liked = planSync(c, setOf(LIKED)) { false }.lists.single().second
         assertEquals("#EXTM3U\n# offbeat\n#EXTINF:1,AC/DC - a\nAC_DC/Live_/a (2).wav\n#EXTINF:1,AC/DC - a\nAC_DC/Live_/a.wav\n", liked)

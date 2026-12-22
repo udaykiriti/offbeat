@@ -50,10 +50,18 @@ fun parseCatalog(o: JSONObject): Catalog {
     return Catalog(lists, songs)
 }
 
-/** offbeat's safe_name: names FAT and MTP accept. */
+/** offbeat's safe_name: names FAT and MTP accept, at most 240 bytes of UTF-8 with the extension kept. */
 fun safeName(name: String): String {
-    val s = name.map { if (it.code < 32 || it in ":?*\"<>|\\/") '_' else it }.joinToString("").trimEnd('.', ' ')
-    return s.ifEmpty { "_" }
+    var b = name.map { if (it.code < 32 || it in ":?*\"<>|\\/") '_' else it }.joinToString("").toByteArray(Charsets.UTF_8)
+    // File systems take 255 bytes a name; this leaves room for ".part" and " (2)".
+    if (b.size > 240) {
+        val dot = b.lastIndexOf('.'.code.toByte())
+        val ext = if (dot >= 0 && b.size - dot <= 16) b.copyOfRange(dot, b.size) else ByteArray(0)
+        var cut = 240 - ext.size
+        while (cut > 0 && (b[cut].toInt() and 0xC0) == 0x80) cut--  // not inside a UTF-8 character
+        b = b.copyOfRange(0, cut) + ext
+    }
+    return String(b, Charsets.UTF_8).trimEnd('.', ' ').ifEmpty { "_" }
 }
 
 /** Every playlist file offbeat writes starts so; only such a file may be replaced on the next run. */
