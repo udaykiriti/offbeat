@@ -30,9 +30,9 @@ namespace offbeat {
 namespace {
 
 constexpr quint16 kPort = 8642;  // the same address every time when it is free
-constexpr qsizetype kMaxHead = 8 * 1024, kMaxBody = 2 * 1024, kMaxHistoryBody = 256 * 1024, kChunk = 64 * 1024;
+constexpr qsizetype kMaxHead = 8 * 1024, kMaxBody = 2 * 1024, kMaxHistoryBody = 256 * 1024, kMaxHandoffBody = 64 * 1024, kChunk = 64 * 1024;
 constexpr int kTimeoutMs = 10'000, kMaxConnections = 32, kMaxPerPeer = 16, kMaxTries = 5, kMaxAdds = 5, kMaxResults = 50, kMaxName = 24, kMaxGuests = 64;
-constexpr int kMaxDevice = 40, kMaxQueue = 200, kMaxHistory = 500, kMaxEventId = 64, kMaxWait = 30, kHashMs = 120'000;
+constexpr int kMaxDevice = 40, kMaxQueue = 200, kMaxHistory = 500, kMaxEventId = 64, kMaxWait = 30, kHashMs = 120'000, kMaxHandoff = 2000;
 constexpr int kMaxPairWrong = 10, kMaxJoinWrong = 30, kMaxTried = 1024;  // wrong codes from all addresses together
 constexpr qsizetype kZipFrom = 1024;  // smaller JSON goes as it is
 constexpr std::int64_t kLockMs = 60'000, kAddWindowMs = 60'000, kPairMs = 5 * 60'000, kSkewMs = 5 * 60'000;
@@ -460,8 +460,9 @@ Party::Reply Party::read(QByteArray& in, QTcpSocket* s) {
     if (length.size() > 6 || !std::all_of(length.begin(), length.end(), [](char c) { return c >= '0' && c <= '9'; })) return error(400, "Bad length");
     const qsizetype size = length.toLongLong();
     const QByteArray path = first[1].left(first[1].contains('?') ? first[1].indexOf('?') : first[1].size());
-    // A phone sends up to 500 plays at once; only a paired one may.
-    if (size > kMaxBody && !(size <= kMaxHistoryBody && path == "/api/history" && phones_ && device(headers))) return error(413, "Body too large");
+    // A phone sends up to 500 plays at once, or its queue; only a paired one may.
+    const qsizetype most = path == "/api/history" ? kMaxHistoryBody : path == "/api/handoff" ? kMaxHandoffBody : kMaxBody;
+    if (size > kMaxBody && !(size <= most && phones_ && device(headers))) return error(413, "Body too large");
     if (in.size() < end + 4 + size) return {};
     Reply r = handle(first[0], first[1], headers, in.mid(end + 4, size), s->peerAddress());
     r.used = end + 4 + size;
@@ -485,8 +486,8 @@ Party::Reply Party::handle(const QByteArray& method, const QByteArray& target, c
     const bool get = method == "GET";
     // api stays 1: every call of 1 answers as before. A phone uses what `features` lists, and an older offbeat lists nothing.
     if (path == "/api/hello" && get)
-        return {200, json({{"app", "offbeat"}, {"version", OFFBEAT_VERSION}, {"api", 1}, {"features", QJsonArray{"wait", "gzip", "etag", "digest", "keep-alive", "sent_at", "strip"}}})};
-    if (phones_ && (path == "/api/pair" || path == "/api/unpair" || path == "/api/cover" || path == "/api/history" || path == "/api/likes" || path.startsWith("/api/remote/") ||
+        return {200, json({{"app", "offbeat"}, {"version", OFFBEAT_VERSION}, {"api", 1}, {"features", QJsonArray{"wait", "gzip", "etag", "digest", "keep-alive", "sent_at", "strip", "handoff"}}})};
+    if (phones_ && (path == "/api/pair" || path == "/api/unpair" || path == "/api/cover" || path == "/api/history" || path == "/api/likes" || path == "/api/handoff" || path.startsWith("/api/remote/") ||
                     path.startsWith("/api/sync/")))
         return phone(method, path, query, headers, body, peer);
     if (!party_) return error(404, "Not found");
@@ -587,6 +588,7 @@ Party::Reply Party::phone(const QByteArray& method, const QByteArray& path, cons
         if (get && path == "/api/sync/lyrics") return sync_lyrics(query);
         if (get && path == "/api/sync/strip") return sync_strip(query, headers.value("if-none-match"));
         if (!get && path == "/api/history") return history(body);
+        if (path == "/api/handoff") return get ? handoff() : handoff(body, *device_name(headers));
         if (get && path == "/api/likes") {
             QJsonArray ids;
             for (const TrackId id : lib_.liked()) ids.append(static_cast<qint64>(id));
@@ -599,14 +601,17 @@ Party::Reply Party::phone(const QByteArray& method, const QByteArray& path, cons
 }
 
 // Only a hash of each token is kept, so a copy of the library file pairs no phone.
-bool Party::device(const QHash<QByteArray, QByteArray>& headers) const {
+std::optional<QString> Party::device_name(const QHash<QByteArray, QByteArray>& headers) const {
     const QByteArray auth = headers.value("authorization");
-    if (!auth.startsWith("Bearer ")) return false;
+    if (!auth.startsWith("Bearer ")) return {};
     const QByteArray hash = QCryptographicHash::hash(auth.mid(7).trimmed(), QCryptographicHash::Sha256);
-    bool found = false;
-    for (const Device& d : lib_.devices()) found |= same_code(hash, QByteArray::fromStdString(d.token_hash));
-    return found;
+    std::optional<QString> name;
+    for (const Device& d : lib_.devices())
+        if (same_code(hash, QByteArray::fromStdString(d.token_hash))) name = qs(d.name);
+    return name;
 }
+
+bool Party::device(const QHash<QByteArray, QByteArray>& headers) const { return device_name(headers).has_value(); }
 
 Party::Reply Party::pair(const QByteArray& body, const QHostAddress& peer) {
     const std::int64_t now = clock();
@@ -648,7 +653,7 @@ Party::Reply Party::state(const QByteArray& query, bool gzip) {
         };
         return r;
     }
-    const char* repeat = controller_.repeat() == Controller::Repeat::all ? "all" : controller_.repeat() == Controller::Repeat::one ? "one" : "off";
+    const QString repeat = repeat_name();
     QJsonObject r{{"rev", static_cast<qint64>(rev_)}, {"playing", controller_.playing()},
                   {"position_ms", qRound64(controller_.position() * 1000)}, {"duration_ms", qRound64(controller_.duration() * 1000)},
                   {"volume", volume()}, {"shuffle", controller_.shuffle()}, {"repeat", repeat}};
@@ -662,6 +667,54 @@ Party::Reply Party::state(const QByteArray& query, bool gzip) {
     }
     r["queue"] = queue;
     return {200, json(r)};
+}
+
+QString Party::repeat_name() const {
+    return controller_.repeat() == Controller::Repeat::all ? "all" : controller_.repeat() == Controller::Repeat::one ? "one" : "off";
+}
+
+// Handoff, docs/protocol-handoff.md: the queue by id, so that a phone carries on with it from the same second.
+Party::Reply Party::handoff() const {
+    const auto& all = controller_.queue();
+    const int index = controller_.index();
+    const int from = std::max(0, index - kMaxHandoff / 10);  // a whole library played in order is too much to send
+    QJsonArray ids;
+    for (std::size_t i = static_cast<std::size_t>(from); i < all.size() && ids.size() < kMaxHandoff; ++i) ids.append(static_cast<qint64>(all[i].track));
+    return {200, json({{"queue", ids}, {"index", index < 0 ? -1 : index - from}, {"position_ms", qRound64(controller_.position() * 1000)},
+                       {"playing", controller_.playing()}, {"shuffle", controller_.shuffle()}, {"repeat", repeat_name()}})};
+}
+
+// The phone's queue replaces this one. Songs this computer no longer has are left out, as the phone leaves out its own.
+Party::Reply Party::handoff(const QByteArray& body, const QString& from) {
+    QJsonParseError bad;
+    const QJsonObject o = QJsonDocument::fromJson(body, &bad).object();
+    const QJsonArray queue = o.value("queue").toArray();
+    const QJsonValue position = o.value("position_ms"), repeat = o.value("repeat"), shuffle = o.value("shuffle");
+    if (bad.error != QJsonParseError::NoError || queue.isEmpty() || queue.size() > kMaxHandoff) return error(400, "1 to 2000 songs, please");
+    const qint64 index = o.value("index").toInteger(-1);  // -1 also for 1.5 or "1"
+    if (index < 0 || index >= queue.size()) return error(400, "No such place in the queue");
+    if (!(position.isDouble() || position.isUndefined()) || !(shuffle.isBool() || shuffle.isUndefined()) ||
+        !(repeat.isUndefined() || QStringList{"off", "all", "one"}.contains(repeat.toString())))
+        return error(400, "Bad position, shuffle or repeat");
+    std::vector<TrackId> ids;
+    int start = -1;  // the song at `index`, or the next one here
+    for (qsizetype i = 0; i < queue.size(); ++i) {
+        if (!queue[i].isDouble()) return error(400, "Song ids, please");
+        const TrackId id = queue[i].toInteger(-1);
+        if (!catalog_.now().index.contains(id)) continue;
+        if (start < 0 && i >= index) start = static_cast<int>(ids.size());
+        ids.push_back(id);
+    }
+    if (start < 0) return error(404, "None of these songs are on this computer");
+    const bool same = ids[static_cast<std::size_t>(start)] == static_cast<TrackId>(queue[index].toInteger(-1));
+    controller_.handoff(ids, start, shuffle.toBool());
+    if (!repeat.isUndefined()) {
+        const QString r = repeat.toString();
+        controller_.set_repeat(r == "all" ? Controller::Repeat::all : r == "one" ? Controller::Repeat::one : Controller::Repeat::off);
+    }
+    if (same) controller_.seek(std::max(0.0, position.toDouble()) / 1000);  // the controller stops at the end of the song
+    emit controller_.message(tr("Continued from %1").arg(from));
+    return {200, json({{"ok", true}, {"index", start}, {"skipped", static_cast<int>(queue.size() - static_cast<qsizetype>(ids.size()))}})};
 }
 
 Party::Reply Party::command(const QByteArray& body) {

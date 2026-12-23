@@ -79,6 +79,13 @@ void Controller::play(const std::vector<TrackId>& tracks, int start_at, bool all
     start(shuffle_ ? 0 : std::max(start_at, 0), PlayEnd::skipped);
 }
 
+void Controller::handoff(const std::vector<TrackId>& tracks, int start_at, bool shuffled) {
+    shuffle_ = false;
+    play(tracks, start_at, false);
+    shuffle_ = shuffled;  // turning it off later brings back the order it came in
+    emit state_changed();
+}
+
 void Controller::radio(TrackId from) {
     std::vector<TrackId> tracks{from};
     if (const auto& r = catalog_.now().recommender)

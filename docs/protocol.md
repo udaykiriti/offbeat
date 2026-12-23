@@ -6,7 +6,7 @@ address and 32 in all, headers up to 8 KiB, bodies up to 2 KiB, 10 s for a whole
 
 ## Hello
 
-`GET /api/hello` → `{"app":"offbeat","version":"0.1.0","api":1,"features":["wait","gzip","etag","digest","keep-alive","sent_at","strip"]}`
+`GET /api/hello` → `{"app":"offbeat","version":"0.1.0","api":1,"features":["wait","gzip","etag","digest","keep-alive","sent_at","strip","handoff"]}`
 
 No token needed. The app calls it to check that the address it was given really is offbeat. `api` stays 1: every
 call answers as it always did, and each feature below is only used by a phone that asks for it (an older offbeat has
@@ -21,6 +21,8 @@ no `features` and ignores what it does not know, so a newer phone works with it 
   closed after 10 s without traffic. Everyone else, and every song or waiting answer, gets `Connection: close`.
 - `sent_at`: `/api/history` takes the phone's clock (see protocol-history.md).
 - `strip`: `/api/sync/strip` gives a song's colour strip for the seek bar (see protocol-sync.md).
+- `handoff`: `/api/handoff` carries the queue and the place in the song between the computer and the phone
+  (see protocol-handoff.md).
 
 ## Pairing
 
@@ -83,6 +85,7 @@ with `If-None-Match`; an unchanged one is `304` before any decoding.
 
 - `/api/sync/*`: Wi-Fi sync of songs and playlists to the phone (feature 12), in `protocol-sync.md`.
 - `/api/history`, `/api/likes`: plays and likes from the phone's own player (feature 13), in `protocol-history.md`.
+- `/api/handoff`: carry on playing on the other device, in `protocol-handoff.md`.
 
 ## Finding offbeat
 
@@ -132,5 +135,5 @@ and offbeat answers only peers on its own subnet.
 - History: an `id` that is null or unknown is matched by artist, title and length within 2 s, and only
   when exactly one song fits; otherwise it counts for nothing but its `event_id` is still kept.
   A bad `end`, `liked_change` or `event_id`, more than 500 entries or bad JSON make the batch 400.
-- `/api/history` alone takes bodies up to 256 KiB, and only with a valid token, checked before the body
-  is read.
+- `/api/history` alone takes bodies up to 256 KiB, and `/api/handoff` up to 64 KiB, only with a valid token,
+  checked before the body is read.

@@ -33,6 +33,8 @@ public:
     // as chosen; the others only if `all_chosen` (an album or playlist, not a mix).
     void play(const std::vector<TrackId>& tracks, int start, bool all_chosen);
     void radio(TrackId from);
+    // Another device's queue, in its own order: `shuffled` only says whether it was shuffled there.
+    void handoff(const std::vector<TrackId>& tracks, int start, bool shuffled);
     void play_next(const std::vector<TrackId>& tracks);
     void enqueue(const std::vector<TrackId>& tracks, const QString& by = {});  // after earlier queued songs, before the rest of the album
     void jump(int index);

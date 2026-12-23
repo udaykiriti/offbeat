@@ -1417,6 +1417,50 @@ void test_phone_app(const fs::path& dir) {
     const QJsonArray likes = body(call("GET", "/api/likes", token))["ids"].toArray();
     assert(likes.size() == 2 && likes.contains(qint64(one)) && likes.contains(qint64(two)));
 
+    // Handoff: the phone takes this queue by id and the place in the song; or sends its own, which replaces this one.
+    assert(body(call("GET", "/api/hello"))["features"].toArray().contains("handoff"));
+    assert(status(call("GET", "/api/handoff")) == 401 && status(call("POST", "/api/handoff", {}, "{}")) == 401);
+    assert(cmd("play_id", qint64(one)) == 200 && cmd("queue_add", qint64(two)) == 200 && cmd("seek", 4000) == 200);
+    QJsonObject taken_over = body(call("GET", "/api/handoff", token));
+    const QJsonArray ids_here = taken_over["queue"].toArray();
+    assert(ids_here.size() == static_cast<qsizetype>(rig.c.queue().size()) && taken_over["index"].toInt() == rig.c.index());
+    assert(ids_here[rig.c.index()] == qint64(one) && ids_here.last() == qint64(two) && taken_over["position_ms"].isDouble());
+    assert(taken_over["repeat"] == "off" && taken_over["shuffle"] == false && taken_over["playing"].isBool());
+    const auto hand = [&](const QJsonObject& o, const QByteArray& with) { return call("POST", "/api/handoff", with, QJsonDocument(o).toJson(QJsonDocument::Compact)); };
+    rig.messages.clear();
+    int last_seek = -1;
+    const auto seek_seen = QObject::connect(&rig.c, &Controller::seeked, [&](double s) { last_seek = qRound(s * 1000); });
+    QByteArray handed = hand({{"queue", QJsonArray{qint64(three), qint64(two), qint64(one)}}, {"index", 1}, {"position_ms", 1500}, {"shuffle", true}, {"repeat", "all"}}, token);
+    assert(status(handed) == 200 && body(handed)["index"] == 1 && body(handed)["skipped"] == 0);
+    assert(rig.c.current() == two && rig.c.index() == 1 && (rig.upcoming() == Ids{one}) && rig.c.shuffle() && rig.c.repeat() == Controller::Repeat::all);
+    assert(last_seek == 1500 && rig.messages == QStringList{"Continued from Pixel 8"});
+    assert(cmd("shuffle", false) == 200 && rig.c.queue()[0].track == three && rig.c.current() == two);  // the phone's order stays
+    // Unknown songs are left out in order; a missing current one starts the next one here, from its start.
+    last_seek = -1;
+    handed = hand({{"queue", QJsonArray{qint64(two), 99999, qint64(three), -4, qint64(one)}}, {"index", 1}, {"position_ms", 9000}}, token);
+    assert(status(handed) == 200 && body(handed)["index"] == 1 && body(handed)["skipped"] == 2 && rig.c.current() == three && last_seek == -1);
+    assert((rig.upcoming() == Ids{one}) && rig.c.repeat() == Controller::Repeat::all);
+    assert(status(hand({{"queue", QJsonArray{99999, 88888}}, {"index", 0}}, token)) == 404 && rig.c.current() == three);
+    assert(status(hand({{"queue", QJsonArray{qint64(one), 99999}}, {"index", 1}}, token)) == 404);  // nothing here from the current one on
+    // A place past the end of the song stops at its end.
+    assert(status(hand({{"queue", QJsonArray{qint64(two)}}, {"index", 0}, {"position_ms", 1e12}}, token)) == 200 && rig.c.current() == two);
+    assert(last_seek >= 0 && last_seek <= 2000);
+    QObject::disconnect(seek_seen);
+    // Out of range, wrong types, too many, too big, no token: refused, and the queue stays.
+    for (const QJsonObject& o : {QJsonObject{{"queue", QJsonArray{qint64(one)}}, {"index", 1}}, QJsonObject{{"queue", QJsonArray{qint64(one)}}, {"index", -1}},
+                                 QJsonObject{{"queue", QJsonArray{qint64(one)}}}, QJsonObject{{"queue", QJsonArray{qint64(one)}}, {"index", 0.5}},
+                                 QJsonObject{{"queue", QJsonArray{}}, {"index", 0}}, QJsonObject{{"queue", QJsonArray{"7"}}, {"index", 0}},
+                                 QJsonObject{{"queue", QJsonArray{qint64(one)}}, {"index", 0}, {"position_ms", "soon"}},
+                                 QJsonObject{{"queue", QJsonArray{qint64(one)}}, {"index", 0}, {"repeat", "twice"}},
+                                 QJsonObject{{"queue", QJsonArray{qint64(one)}}, {"index", 0}, {"shuffle", 1}}})
+        assert(status(hand(o, token)) == 400);
+    QJsonArray lots;
+    for (int i = 0; i < 2001; ++i) lots.append(qint64(one));
+    assert(status(hand({{"queue", lots}, {"index", 0}}, token)) == 400);
+    assert(status(call("POST", "/api/handoff", token, "{" + QByteArray(70 * 1024, ' ') + "}")) == 413);
+    assert(status(hand({{"queue", QJsonArray{qint64(one)}}, {"index", 0}}, {})) == 401 && status(call("POST", "/api/handoff", {}, QByteArray(3000, ' '))) == 413);
+    assert(rig.c.current() == two && rig.c.queue().size() == 1);
+
     // Unpair removes this phone, and its token stops working.
     assert(lib.devices().size() == 1 && status(call("POST", "/api/unpair", token)) == 200 && lib.devices().empty());
     assert(status(call("GET", "/api/remote/state", token)) == 401 && status(call("POST", "/api/unpair", token)) == 401);

@@ -99,6 +99,7 @@ private:
     Reply now() const;
     Reply search(const QString& query, const char* key = "songs") const;
     bool device(const QHash<QByteArray, QByteArray>& headers) const;  // a paired phone's token
+    std::optional<QString> device_name(const QHash<QByteArray, QByteArray>& headers) const;  // that phone's name
     Reply pair(const QByteArray& body, const QHostAddress& peer);
     Reply phone(const QByteArray& method, const QByteArray& path, const QByteArray& query, const QHash<QByteArray, QByteArray>& headers,
                 const QByteArray& body, const QHostAddress& peer);
@@ -106,6 +107,9 @@ private:
     void wake();     // answers the waiting phones whose state changed
     void relisten(); // when the computer's addresses changed
     Reply command(const QByteArray& body);
+    QString repeat_name() const;
+    Reply handoff() const;
+    Reply handoff(const QByteArray& body, const QString& from);
     Reply cover(const QByteArray& query, const QByteArray& seen) const;
     std::vector<SyncList> sync_lists() const;
     Reply sync_catalog(const QByteArray& seen) const;
