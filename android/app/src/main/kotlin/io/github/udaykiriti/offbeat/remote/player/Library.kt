@@ -32,8 +32,9 @@ object Library {
             ?.use { c ->
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
-                    out += Song(id, ContentUris.withAppendedId(a, id), c.getString(1) ?: "", unknown(c.getString(2)),
-                        unknown(c.getString(3)), c.getLong(4), rel(c.getString(5), c.getString(6)))
+                    val rel = rel(c.getString(5), c.getString(6))
+                    out += Song(id, ContentUris.withAppendedId(a, id), tidyTitle(c.getString(1) ?: "", rel.substringAfterLast('/')),
+                        unknown(c.getString(2)), tidyFolder(unknown(c.getString(3)), rel), c.getLong(4), rel)
                 }
             }
         return out
@@ -88,6 +89,10 @@ object Library {
         else arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.DATA)
 
     private fun rel(a: String?, b: String?) = if (modern) (a ?: "") + (b ?: "") else (a ?: "").removePrefix(root)
+
+    // Without an album tag MediaStore gives the folder's name.
+    private fun tidyFolder(album: String, rel: String) =
+        if (album == rel.substringBeforeLast('/', "").substringAfterLast('/')) album.replace('_', ' ').trim() else album
 
     private fun unknown(s: String?) = if (s == null || s == MediaStore.UNKNOWN_STRING) "" else s
 }

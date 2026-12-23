@@ -510,3 +510,14 @@ under 300 ms), in `app` (the page offscreen, its year buttons and the empty note
 - The Previous button's triangle was drawn too low and cut off, on Now playing and in Remote; it now mirrors Next.
   The widget's icon has the same correction.
 - The labels under the controls (Lyrics, Sleep timer, Up next) stay on one line on narrow phones.
+
+## Phone app: songs without tags or a cover
+
+- A song without a title tag was shown by its file's name; that name is now tidied on screen: underscores become
+  spaces, and a leading track number, "320kbps", "(Official Video)", a web address and a YouTube id go. "99 Problems"
+  and "(Live)" stay. A song with a title tag is never touched, and no file is ever changed.
+- A song without a cover gets a drawn one, in the same eight palettes and five drawings as on the computer, instead
+  of the grey note: in the lists, on Now playing, the lock screen and the widget. Untagged songs in one folder each
+  get their own.
+
+Tests: on the JVM the names that are tidied and those that must stay. The drawings were checked on the emulator.

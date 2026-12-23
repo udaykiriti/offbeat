@@ -293,4 +293,17 @@ class PlayerLogicTest {
         q.repeat = PlayQueue.Repeat.ALL
         assertEquals(false, q.restartsOnPrevious(0))
     }
+
+    @Test fun tidiesOnlyNamesThatAreTheFilesOwn() {
+        fun of(stem: String) = tidyTitle(stem, "$stem.mp3")
+        assertEquals("Lantern Light Frost Line", of("Lantern_Light___Frost_Line"))
+        assertEquals("Window Seat", of("02 Window Seat"))
+        assertEquals("Window Seat", of("12 - Window_Seat_(Official_Video)_320kbps"))
+        assertEquals("Thaw", of("Thaw [320 Kbps] - www.example.com"))
+        assertEquals("Thaw", of("Thaw [a1B2c3D4e5_]"))
+        // Names that only look like clutter stay.
+        for (keep in listOf("99 Problems", "1979", "7-11", "02", "Thaw [Performance]", "Thaw (Live)", "Mr. Blue", "www.example.com"))
+            assertEquals(keep, of(keep))
+        assertEquals("02_a tag", tidyTitle("02_a tag", "other.mp3"))  // a real tag is never touched
+    }
 }

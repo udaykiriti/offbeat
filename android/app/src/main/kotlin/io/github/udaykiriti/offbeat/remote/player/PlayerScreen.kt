@@ -107,7 +107,10 @@ fun rememberPosition(): androidx.compose.runtime.State<Long> {
 
 val musicPermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
 
-internal fun thumbnail(ctx: Context, s: Song, px: Int): Bitmap? =
+/** The song's cover, or the one drawn for it when it has none. Blocking. */
+internal fun thumbnail(ctx: Context, s: Song, px: Int): Bitmap = embedded(ctx, s, px) ?: generatedCover(s, px)
+
+private fun embedded(ctx: Context, s: Song, px: Int): Bitmap? =
     if (Build.VERSION.SDK_INT >= 29) try {
         ctx.contentResolver.loadThumbnail(s.uri, Size(px, px), null)
     } catch (e: Exception) {
@@ -131,13 +134,13 @@ internal fun thumbnail(ctx: Context, s: Song, px: Int): Bitmap? =
 
 private fun coverKey(s: Song, px: Int) = "l${s.id}:$px"
 
-/** The song's cover at 24 × 24, as docs/themes.md "Cover colours" reads it; null without one. Blocking. */
+/** The song's cover at 24 × 24, as docs/themes.md "Cover colours" reads it. Blocking. */
 fun coverPixels(ctx: Context, s: Song): IntArray? {
     val b = Covers.get(coverKey(s, 144)) { thumbnail(ctx, s, 144) } ?: return null
     return pixels24(b)
 }
 
-/** The song's cover at [px] pixels, loaded off the main thread and kept while the app runs; null while loading or without one. */
+/** The song's cover at [px] pixels, loaded off the main thread and kept while the app runs; null while loading. */
 @Composable
 fun rememberSongCover(song: Song?, px: Int): ImageBitmap? {
     val ctx = LocalContext.current
