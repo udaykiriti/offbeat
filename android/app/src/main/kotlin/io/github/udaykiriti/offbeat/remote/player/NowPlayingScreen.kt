@@ -140,7 +140,8 @@ private fun boundsTransform(motion: Boolean) = BoundsTransform { _, _ -> if (mot
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: SharedTransitionScope, visible: AnimatedVisibilityScope, onClose: () -> Unit) {
+fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: SharedTransitionScope, visible: AnimatedVisibilityScope,
+                    settings: io.github.udaykiriti.offbeat.remote.Settings, onSettings: (io.github.udaykiriti.offbeat.remote.Settings) -> Unit, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val audio = remember { ctx.getSystemService(AudioManager::class.java) }
     val likes = remember { Likes(ctx) }
@@ -219,6 +220,10 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
                 actions = {
                     SheetButton(Ic.Lyrics, R.string.lyrics) { lyricsOpen = true }
                     SleepButton(sleepLeft) { sleepOpen = true }
+                    VocalButton(settings.soundMode == SoundMode.VOCAL) {
+                        haptic.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                        onSettings(settings.copy(soundMode = if (it) SoundMode.VOCAL else SoundMode.OFF))
+                    }
                     SheetButton(Ic.QueueMusic, R.string.up_next) { queueOpen = true }
                 },
             )
@@ -253,6 +258,15 @@ private fun SleepButton(left: String?, onClick: () -> Unit) {
         Icon(Ic.Moon, null, Modifier.size(20.dp))
         Spacer(Modifier.width(Space.s))
         Text(left ?: stringResource(R.string.sleep_timer))
+    }
+}
+
+/** Vocal mode on and off, an icon only, so that the row keeps room (Settings → Player has the strength and Night). */
+@Composable
+private fun VocalButton(on: Boolean, onChange: (Boolean) -> Unit) {
+    androidx.compose.material3.IconToggleButton(on, onChange) {
+        Icon(Ic.Mic, stringResource(R.string.sound_vocal), Modifier.size(20.dp),
+            tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

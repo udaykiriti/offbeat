@@ -72,10 +72,12 @@ class PolishTest {
     @Test fun settingsRoundTrip() {
         val s = MapStore()
         assertEquals(Settings(), Settings.read(s))
-        val changed = Settings(ThemeMode.BLACK, Accent.COVER, syncLyrics = false, gapless = false, resume = false, animations = false, evenVolume = false)
+        val changed = Settings(ThemeMode.BLACK, Accent.COVER, syncLyrics = false, gapless = false, resume = false, animations = false, evenVolume = false,
+            soundMode = io.github.udaykiriti.offbeat.remote.player.SoundMode.VOCAL, soundStrength = 40)
         changed.save(s)
         assertEquals("black", s.map["theme_mode"])
         assertEquals("cover", s.map["theme_accent"])
+        assertEquals("vocal", s.map["sound_mode"])
         assertEquals(changed, Settings.read(s))
     }
 

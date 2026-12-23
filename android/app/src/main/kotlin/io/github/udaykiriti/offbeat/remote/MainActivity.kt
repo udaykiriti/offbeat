@@ -259,7 +259,7 @@ private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSett
             AnimatedVisibility(playerOpen && snap.song != null,
                 enter = if (motion) fadeIn() + slideInVertically { it / 4 } else EnterTransition.None,
                 exit = if (motion) fadeOut() + slideOutVertically { it / 4 } else ExitTransition.None) {
-                PhoneNowPlaying(snap, image, tint, this@SharedTransitionLayout, this) { playerOpen = false }
+                PhoneNowPlaying(snap, image, tint, this@SharedTransitionLayout, this, settings, onSettings) { playerOpen = false }
             }
         }
     } }

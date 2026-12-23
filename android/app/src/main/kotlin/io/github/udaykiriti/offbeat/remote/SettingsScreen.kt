@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import io.github.udaykiriti.offbeat.remote.player.SoundMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -181,6 +182,28 @@ fun SettingsScreen(
                 }
             }
             item {
+                Text(stringResource(R.string.set_sound_mode), Modifier.padding(start = Space.m, end = Space.m, top = Space.m, bottom = Space.s),
+                    style = MaterialTheme.typography.titleSmall)
+                Box(Modifier.selectableGroup()) {
+                    androidx.compose.foundation.layout.Column {
+                        for (m in SoundMode.available()) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .selectable(settings.soundMode == m, role = Role.RadioButton) { onChange(settings.copy(soundMode = m)) }
+                            .padding(horizontal = Space.m), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(settings.soundMode == m, null)
+                            Text(stringResource(m.label()), Modifier.padding(start = Space.m), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+                if (settings.soundMode != SoundMode.OFF) {
+                    val name = stringResource(R.string.set_sound_strength, settings.soundStrength)
+                    Text(name, Modifier.padding(start = Space.m, end = Space.m, top = Space.s), style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.material3.Slider(settings.soundStrength.toFloat(),
+                        { onChange(settings.copy(soundStrength = kotlin.math.round(it).toInt())) },
+                        Modifier.padding(horizontal = Space.m).semantics { contentDescription = name }, valueRange = 0f..100f, steps = 19)
+                }
+                Hint(R.string.set_sound_mode_hint)
+            }
+            item {
                 SwitchRow(stringResource(R.string.set_resume), stringResource(R.string.set_resume_text), settings.resume) {
                     onChange(settings.copy(resume = it))
                 }
@@ -247,6 +270,12 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+private fun SoundMode.label() = when (this) {
+    SoundMode.OFF -> R.string.sound_off
+    SoundMode.VOCAL -> R.string.sound_vocal
+    SoundMode.NIGHT -> R.string.sound_night
 }
 
 @Composable

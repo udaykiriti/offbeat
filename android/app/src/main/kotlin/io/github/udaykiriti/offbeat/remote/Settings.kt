@@ -1,6 +1,7 @@
 package io.github.udaykiriti.offbeat.remote
 
 import android.content.SharedPreferences
+import io.github.udaykiriti.offbeat.remote.player.SoundMode
 
 /** Strings by key: SharedPreferences in the app, a map in tests. */
 interface Store {
@@ -22,6 +23,8 @@ data class Settings(
     val resume: Boolean = true,
     val animations: Boolean = true,
     val evenVolume: Boolean = true,
+    val soundMode: SoundMode = SoundMode.OFF,
+    val soundStrength: Int = 70,  // per cent
 ) {
     fun save(s: Store) {
         s.set(MODE, mode.key)
@@ -31,6 +34,8 @@ data class Settings(
         s.set(RESUME, resume.toString())
         s.set(ANIMATIONS, animations.toString())
         s.set(EVEN_VOLUME, evenVolume.toString())
+        s.set(SOUND_MODE, soundMode.key)
+        s.set(SOUND_STRENGTH, soundStrength.toString())
     }
 
     companion object {
@@ -41,11 +46,14 @@ data class Settings(
         const val RESUME = "resume"
         const val ANIMATIONS = "animations"
         const val EVEN_VOLUME = "even_volume"
+        const val SOUND_MODE = "sound_mode"
+        const val SOUND_STRENGTH = "sound_strength"
         const val ONBOARDED = "onboarded"
 
         fun read(s: Store) = Settings(themeModeOf(s.get(MODE)), accentOf(s.get(ACCENT)),
             s.get(LYRICS) != "false", s.get(GAPLESS) != "false", s.get(RESUME) != "false",
-            s.get(ANIMATIONS) != "false", s.get(EVEN_VOLUME) != "false")
+            s.get(ANIMATIONS) != "false", s.get(EVEN_VOLUME) != "false", SoundMode.of(s.get(SOUND_MODE)),
+            s.get(SOUND_STRENGTH)?.toIntOrNull()?.coerceIn(0, 100) ?: 70)
 
         /** The first-run pages: once, and not for someone who paired before they existed (an update from 0.2). */
         fun showOnboarding(s: Store) = s.get(ONBOARDED) == null && s.get("token") == null

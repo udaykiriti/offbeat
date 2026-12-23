@@ -65,6 +65,9 @@ class PlayerService : Service() {
     private lateinit var audio: AudioManager
     private lateinit var focus: AudioFocusRequest
     private lateinit var session: MediaSession
+    // One audio session for every player, so that the sound mode's effect covers the gapless next one and outlives songs.
+    private var audioSession = 0
+    private lateinit var sound: SoundEffect
     private var cur: MediaPlayer? = null
     private var next: MediaPlayer? = null
     private var counter: PlayCounter? = null
@@ -126,6 +129,8 @@ class PlayerService : Service() {
         super.onCreate()
         instance = this
         audio = getSystemService(AudioManager::class.java)
+        audioSession = audio.generateAudioSessionId()
+        sound = SoundEffect(audioSession)
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attrs)
             .setOnAudioFocusChangeListener(::focusChanged, main).build()
         session = MediaSession(this, "offbeat").apply {
@@ -170,6 +175,7 @@ class PlayerService : Service() {
         main.removeCallbacksAndMessages(null)
         unregisterReceiver(noisy)
         session.release()
+        sound.release()
         audio.abandonAudioFocusRequest(focus)
         if (instance === this) instance = null
         super.onDestroy()
@@ -275,13 +281,16 @@ class PlayerService : Service() {
 
     // The one place the volume is set: even volume, the sleep fade and ducking, multiplied. The gapless next player
     // gets its own now, as it starts by itself the moment this one ends.
+    // The sound mode works before it, on the session: its limiter keeps what it adds under full scale.
     private fun volume() {
-        val even = prefs.getString(io.github.udaykiriti.offbeat.remote.Settings.EVEN_VOLUME, null) != "false"
+        val set = io.github.udaykiriti.offbeat.remote.Settings.read(io.github.udaykiriti.offbeat.remote.PrefsStore(prefs))
+        val even = set.evenVolume
+        sound.set(set.soundMode.takeIf { it in SoundMode.available() } ?: SoundMode.OFF, set.soundStrength / 100f)
         cur?.let { val v = playerVolume(if (even) curGain else 1f, sleep.volume(), ducked); it.setVolume(v, v) }
         next?.let { val v = playerVolume(if (even) nextGain else 1f, sleep.volume(), ducked); it.setVolume(v, v) }
     }
 
-    /** Settings → Even volume changed: heard at once. */
+    /** Settings → Even volume or the sound mode changed: heard at once. */
     fun volumeChanged() = volume()
 
     private fun sleepText(): String? = when {
@@ -349,7 +358,7 @@ class PlayerService : Service() {
         loader.execute {
             // create() throws IllegalStateException on some damaged files instead of returning null; either way it will not open.
             val p = try {
-                MediaPlayer.create(this, s.uri, null, attrs, audio.generateAudioSessionId())?.apply {
+                MediaPlayer.create(this, s.uri, null, attrs, audioSession)?.apply {
                     setWakeMode(this@PlayerService, PowerManager.PARTIAL_WAKE_LOCK)
                     setOnErrorListener { mp, _, _ -> failed(mp); true }
                 }

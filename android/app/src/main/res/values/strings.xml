@@ -267,6 +267,12 @@
     <string name="set_resume">Resume where you left off</string>
     <string name="set_resume_text">The queue and the place in the song come back when the app opens.</string>
     <string name="set_even_volume">Even volume</string>
+    <string name="set_sound_mode">Sound mode</string>
+    <string name="sound_off">Off</string>
+    <string name="sound_vocal">Vocal mode</string>
+    <string name="sound_night">Night</string>
+    <string name="set_sound_strength">Strength: %1$d %%</string>
+    <string name="set_sound_mode_hint">Vocal mode brings singers forward: less mud, more presence, gently evened out. Night turns loud parts down and quiet ones up. The computer also turns the sides down a little for Vocal mode; a phone cannot, so it is gentler here and works best when the voice is in the middle.</string>
     <string name="set_even_volume_text">Songs from your computer play at about the same loudness: loud ones are turned down, never up. Other songs play as they are.</string>
     <string name="set_animations">Animations</string>
     <string name="set_animations_text">Covers slide, buttons spring and the playing song shows moving bars. Off, every change is instant, as with the system\'s Remove animations.</string>
