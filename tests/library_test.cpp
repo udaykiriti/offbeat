@@ -5,6 +5,9 @@
 #include <unistd.h>
 
 #include <cassert>
+#include <chrono>
+#include <ctime>
+#include <random>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -354,6 +357,120 @@ void test_many(const fs::path& dir) {
     assert(lib.tracks().size() == static_cast<std::size_t>(2 * kSongs));
 }
 
+std::int64_t at(int y, int m, int d, int h, int min) {  // local time
+    std::tm tm{};
+    tm.tm_year = y - 1900, tm.tm_mon = m - 1, tm.tm_mday = d, tm.tm_hour = h, tm.tm_min = min, tm.tm_isdst = -1;
+    return std::mktime(&tm);
+}
+
+void test_year(const fs::path& dir) {
+    setenv("TZ", "Europe/Berlin", 1);  // summer time from 2:00 on 30 March 2025: that day has 23 hours
+    tzset();
+    const fs::path music = dir / "year";
+    fs::create_directories(music);
+    for (const auto& [title, artist] : {std::pair{"Short", "Skipper"}, {"Long", "Longa"}, {"Rise", "Riser"}, {"Steady", "Old"}, {"Daily", "Riser"}})
+        write_wav(music / (std::string(title) + ".wav"), title, artist, std::string(title) + " album");
+    Library lib(":memory:");
+    lib.scan({music});
+    const TrackId shorty = by_title(lib, "Short"), longer = by_title(lib, "Long"), rise = by_title(lib, "Rise"), steady = by_title(lib, "Steady"),
+                  daily = by_title(lib, "Daily");
+    assert(lib.play_years().empty());
+    const auto play = [&](TrackId t, std::int64_t when, double seconds, PlayEnd end = PlayEnd::finished) { lib.add_play({t, when, seconds, end, true}); };
+    for (int i = 0; i < 10; ++i) play(shorty, at(2025, 3, 1, 9, i), 10, PlayEnd::skipped);  // many plays, little time
+    play(longer, at(2025, 3, 29, 23, 30), 300);
+    play(longer, at(2025, 3, 31, 0, 30), 300);
+    play(rise, at(2025, 2, 10, 12, 0), 200);
+    for (int h = 10; h < 14; ++h) play(rise, at(2025, 10, 10, h, 0), 200);
+    for (int h = 10; h < 12; ++h) play(rise, at(2025, 10, 20, h, 0), 200);
+    play(steady, at(2022, 6, 1, 12, 0), 60);  // an old friend
+    for (int d = 1; d <= 9; d += 2) play(steady, at(2025, 4, d, 12, 0), 60);
+    for (int d = 1; d <= 11; d += 2) play(steady, at(2025, 8, d, 12, 0), 60);
+    for (const auto& [m, d] : {std::pair{1, 30}, {1, 31}, {2, 1}, {2, 2}}) play(daily, at(2025, m, d, 12, 0), 30);  // across a month
+    play(daily, at(2025, 3, 30, 0, 30), 30);   // the short day, before and after the clock change
+    play(daily, at(2025, 3, 30, 23, 30), 30);
+    play(daily, at(2025, 12, 31, 23, 30), 30);  // the year ends at local midnight, 23:00 UTC
+    play(daily, at(2026, 1, 1, 0, 30), 30);
+
+    assert((lib.play_years() == std::vector<int>{2026, 2025, 2022}));
+    const YearStats y = lib.year_stats(2025);
+    assert(y.year == 2025 && y.seconds == 2970 && y.songs == 5 && y.artists == 4 && y.new_artists == 3);
+    // by time heard, not by plays: Short has the most plays and comes last
+    assert(y.top_songs.size() == 5 && y.top_songs[0].track == rise && y.top_songs[1].track == steady && y.top_songs[2].track == longer);
+    assert(y.top_songs[4].track == shorty && y.top_songs[4].plays == 0 && y.top_songs[2].plays == 2 && y.top_songs[0].line == "Riser");
+    assert(y.top_artists[0].name == "Riser" && y.top_artists[0].seconds == 1610 && y.top_artists[0].track == rise);
+    assert(y.top_albums.size() == 5 && y.top_albums[0].name == "Rise album" && y.top_albums[0].line == "Riser");
+    // 30 January to 2 February; 29 to 31 March, over the clock change, is three
+    std::tm from{};
+    const auto from_t = static_cast<time_t>(y.streak_from);
+    localtime_r(&from_t, &from);
+    assert(y.streak == 4 && from.tm_mon == 0 && from.tm_mday == 30);
+    // local hours: 23:30 on the short day is 21:30 UTC, and still the 23rd hour
+    assert(y.hours[23] == 360 && y.hours[0] == 330 && y.hours[12] == 4 * 30 + 11 * 60 + 200 + 200);
+    assert(y.months[0] == 60 && y.months[11] == 30 && y.months[9] == 1200);
+    assert(y.replayed.track == rise && y.replayed.plays == 4 && y.replayed_on == at(2025, 10, 10, 10, 0));
+    assert(y.fell_for.track == rise && y.fell_for.plays == 6 && y.fell_before == 1);  // Steady rose by 1 only
+    assert(y.energy == -1 && y.bpm == 0);  // nothing analysed: nothing said
+
+    const YearStats next = lib.year_stats(2026), none = lib.year_stats(2023);
+    assert(next.seconds == 30 && next.songs == 1 && next.new_artists == 0 && next.streak == 1 && next.replayed.track == 0);
+    assert(none.seconds == 0 && none.top_songs.empty() && none.top_artists.empty() && none.streak == 0 && none.fell_for.track == 0);
+
+    Features f;
+    f.energy = 0.8F, f.bpm = 128, f.bpm_confidence = 0.9F;
+    for (const TrackId t : {rise, steady, longer}) lib.set_features(t, f);
+    const YearStats sound = lib.year_stats(2025);
+    assert(std::abs(sound.energy - 0.8) < 1e-6 && std::abs(sound.bpm - 128) < 1e-3);
+    unsetenv("TZ");
+    tzset();
+}
+
+// 100 000 plays of 3000 songs in one year: the year's numbers in well under 300 ms.
+void test_year_speed(const fs::path& dir) {
+    const std::string db = dir / "big.db";
+    Library lib(db);
+    sqlite3* raw = nullptr;
+    assert(sqlite3_open(db.c_str(), &raw) == SQLITE_OK);
+    sqlite3_exec(raw, "BEGIN", nullptr, nullptr, nullptr);
+    std::mt19937 random(3);
+    sqlite3_stmt* s = nullptr;
+    sqlite3_prepare_v2(raw, "INSERT INTO tracks(path,size,mtime,title,artist,album,album_artist,genre,track_no,disc_no,year,duration,added_at) "
+                            "VALUES(?,1,1,?,?,?,'','',0,0,0,200,0)", -1, &s, nullptr);
+    for (int i = 0; i < 3000; ++i) {
+        const std::string path = "/m/" + std::to_string(i), title = "Song " + std::to_string(i), artist = "Artist " + std::to_string(i % 400),
+                          album = "Album " + std::to_string(i % 500);
+        sqlite3_bind_text(s, 1, path.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(s, 2, title.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(s, 3, artist.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(s, 4, album.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_step(s);
+        sqlite3_reset(s);
+    }
+    sqlite3_finalize(s);
+    sqlite3_exec(raw, "INSERT INTO analysis(track,version,energy,bpm,bpm_confidence) SELECT id,1,(id%10)/10.0,90+id%60,0.8 FROM tracks WHERE id%3>0",
+                 nullptr, nullptr, nullptr);
+    sqlite3_prepare_v2(raw, "INSERT INTO plays(track,started_at,seconds,end,chosen) VALUES(?,?,?,?,1)", -1, &s, nullptr);
+    const std::int64_t start = at(2025, 1, 1, 0, 0), span = at(2026, 1, 1, 0, 0) - start;
+    for (int i = 0; i < 100000; ++i) {
+        sqlite3_bind_int64(s, 1, 1 + static_cast<int>(random() % 3000));
+        sqlite3_bind_int64(s, 2, start + static_cast<std::int64_t>(random() % static_cast<unsigned>(span)));
+        sqlite3_bind_double(s, 3, 5 + random() % 300);
+        sqlite3_bind_int(s, 4, static_cast<int>(random() % 3));
+        sqlite3_step(s);
+        sqlite3_reset(s);
+    }
+    sqlite3_finalize(s);
+    assert(sqlite3_exec(raw, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_close(raw);
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto years = lib.play_years();
+    const YearStats y = lib.year_stats(2025);
+    const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("year in music: 100000 plays in %.1f ms\n", ms);
+    std::fflush(stdout);
+    assert((years == std::vector<int>{2025}) && y.songs == 3000 && y.artists == 400 && y.top_songs.size() == 5 && y.energy > 0 && y.bpm > 0);
+    assert(ms < 300);
+}
+
 }  // namespace
 
 int main() {
@@ -366,6 +483,8 @@ int main() {
     test_formats(dir);
     test_migration(dir);
     test_strips(dir);
+    test_year(dir);
+    test_year_speed(dir);
     fs::remove_all(dir);
     std::puts("library ok");
 }

@@ -2,6 +2,7 @@
 // It only ever READS music files. One Library object belongs to one thread; open another on the same
 // file for another thread (WAL mode, busy timeout). Errors throw std::runtime_error with a clear message.
 #pragma once
+#include <array>
 #include <atomic>
 #include <functional>
 #include <optional>
@@ -32,6 +33,30 @@ struct PhoneEvent {
     std::string id;  // made once on the phone
     Play play;       // track 0: no song here; seconds 0: a like change only
     int liked = -1;  // -1 unchanged, 0 unlike, 1 like
+};
+
+// A year of listening, in local time from local midnight on 1 January. Time is seconds heard; a play that counts
+// (for replays and the rise) was finished or heard for 30 seconds.
+struct Ranked {
+    TrackId track = 0;  // one song of it, for the cover; 0: none
+    std::string name, line;
+    double seconds = 0;
+    int plays = 0;
+};
+struct YearStats {
+    int year = 0;
+    double seconds = 0;
+    int songs = 0, artists = 0, new_artists = 0;           // new: played for the first time ever this year
+    std::vector<Ranked> top_songs, top_artists, top_albums;  // by time heard, at most 5 each
+    Ranked replayed;                                       // plays: the most of one song on one day, 2 or more
+    std::int64_t replayed_on = 0;                          // the first of those plays
+    Ranked fell_for;                                       // plays: in July to December, at least 3 more than
+    int fell_before = 0;                                   // in January to June
+    std::array<double, 12> months{};                       // seconds, by the local time a play started
+    std::array<double, 24> hours{};
+    int streak = 0;                                        // the most days in a row with music
+    std::int64_t streak_from = 0;                          // its first play
+    double bpm = 0, energy = -1;  // averages weighted by time heard; 0 and -1: too little of it analysed to say
 };
 
 class Library {
@@ -68,6 +93,8 @@ public:
     std::vector<Play> plays() const;                   // oldest first
     void set_liked(TrackId id, bool liked);
     std::unordered_set<TrackId> liked() const;
+    std::vector<int> play_years() const;     // local years with plays, newest first
+    YearStats year_stats(int year) const;
 
     void add_device(const Device& d);
     std::vector<Device> devices() const;               // oldest first

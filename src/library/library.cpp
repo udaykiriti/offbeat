@@ -11,7 +11,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
+#include <unordered_map>
 #include <stdexcept>
 #include <string_view>
 
@@ -473,6 +475,142 @@ std::unordered_set<TrackId> Library::liked() const {
     std::unordered_set<TrackId> all;
     for (Stmt s(db_, "SELECT track FROM liked"); s.step();) all.insert(s.integer(0));
     return all;
+}
+
+namespace {
+
+std::int64_t new_year(int year) {  // local midnight on 1 January
+    std::tm tm{};
+    tm.tm_year = year - 1900;
+    tm.tm_mday = 1;
+    tm.tm_isdst = -1;
+    return std::mktime(&tm);
+}
+
+std::tm local(std::int64_t t) {
+    const auto at = static_cast<time_t>(t);
+    std::tm tm{};
+    localtime_r(&at, &tm);
+    return tm;
+}
+
+// The top five by time, then by name.
+std::vector<Ranked> top(std::vector<Ranked> all) {
+    const auto n = std::min<std::size_t>(5, all.size());
+    std::partial_sort(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(n), all.end(),
+                      [](const Ranked& a, const Ranked& b) { return std::pair(-a.seconds, a.name) < std::pair(-b.seconds, b.name); });
+    all.resize(n);
+    return all;
+}
+
+}  // namespace
+
+std::vector<int> Library::play_years() const {
+    Stmt s(db_, "SELECT COUNT(*), MIN(started_at), MAX(started_at) FROM plays");
+    s.step();
+    std::vector<int> years;
+    if (s.integer(0) == 0) return years;
+    Stmt any(db_, "SELECT 1 FROM plays WHERE started_at>=? AND started_at<? LIMIT 1");
+    for (int y = local(s.integer(2)).tm_year + 1900, first = local(s.integer(1)).tm_year + 1900; y >= first; --y)
+        if (any.bind(new_year(y), new_year(y + 1)).step()) years.push_back(y);
+    return years;
+}
+
+YearStats Library::year_stats(int year) const {
+    YearStats y;
+    y.year = year;
+    const std::int64_t from = new_year(year), to = new_year(year + 1);
+
+    // One pass over the year's plays, in order: days and hours in local time, so a day with a clock change is one day.
+    struct Heard {
+        double seconds = 0;
+        int plays = 0, before = 0, after = 0;  // that count; in January to June, in July to December
+    };
+    std::unordered_map<TrackId, Heard> heard;
+    std::unordered_map<std::int64_t, std::pair<int, std::int64_t>> per_day;  // by song and day: plays that count, the first
+    std::int64_t last = 0, run_from = 0;
+    int run = 0;
+    for (Stmt p(db_, "SELECT track, started_at, seconds, end=0 OR seconds>=30 FROM plays WHERE started_at>=? AND started_at<? ORDER BY started_at", from, to);
+         p.step();) {
+        const TrackId id = p.integer(0);
+        const std::int64_t at = p.integer(1);
+        const double seconds = p.real(2);
+        const std::tm tm = local(at);
+        y.seconds += seconds;
+        y.months[static_cast<std::size_t>(tm.tm_mon)] += seconds;
+        y.hours[static_cast<std::size_t>(tm.tm_hour)] += seconds;
+        using namespace std::chrono;
+        const std::int64_t day = sys_days(year_month_day(std::chrono::year(tm.tm_year + 1900), month(static_cast<unsigned>(tm.tm_mon + 1)),
+                                                         std::chrono::day(static_cast<unsigned>(tm.tm_mday))))
+                                     .time_since_epoch()
+                                     .count();
+        if (run == 0 || day > last + 1) run = 1, run_from = at;
+        else if (day == last + 1) ++run;
+        last = day;
+        if (run > y.streak) y.streak = run, y.streak_from = run_from;
+        Heard& h = heard[id];
+        h.seconds += seconds;
+        if (!p.small(3)) continue;
+        ++h.plays;
+        ++(tm.tm_mon < 6 ? h.before : h.after);
+        auto& [n, first] = per_day[id * 1'000'000 + day];
+        if (n++ == 0) first = at;
+        if (n > y.replayed.plays) y.replayed = {id, {}, {}, 0, n}, y.replayed_on = first;
+    }
+    y.songs = static_cast<int>(heard.size());
+    if (y.replayed.plays < 2) y.replayed = {}, y.replayed_on = 0;
+    int rise = 2;
+    for (const auto& [id, h] : heard)
+        if (const int r = h.after - h.before; r > rise || (r == rise && y.fell_for.track && h.after > y.fell_for.plays))
+            rise = r, y.fell_for = {id, {}, {}, 0, h.after}, y.fell_before = h.before;
+    // Names, groups and sound of the songs heard.
+    std::map<std::string, std::pair<Ranked, double>> artists, albums;  // and the time of its most heard song, whose cover it gets
+    double analysed = 0, energy = 0, timed = 0, bpm = 0;
+    for (Stmt s(db_, "SELECT t.id, t.title, t.artist, t.album_artist, t.album, a.version=? AND a.error IS NULL, a.energy, a.bpm, a.bpm_confidence "
+                     "FROM tracks t LEFT JOIN analysis a ON a.track=t.id",
+                Features::kVersion);
+         s.step();) {
+        const auto it = heard.find(s.integer(0));
+        if (it == heard.end()) continue;
+        const TrackId id = it->first;
+        const double seconds = it->second.seconds;
+        const std::string title = s.text(1), artist = s.text(2).empty() ? s.text(3) : s.text(2), album = s.text(4);
+        y.top_songs.push_back({id, title, artist, seconds, it->second.plays});
+        for (Ranked* r : {&y.replayed, &y.fell_for})
+            if (r->track == id) r->name = title, r->line = artist, r->seconds = seconds;
+        const auto add = [&](auto& to, const std::string& key, const std::string& name, const std::string& line) {
+            auto& [r, best] = to[key];
+            if (seconds > best) r.track = id, best = seconds;
+            r.name = name, r.line = line, r.seconds += seconds;
+        };
+        if (!artist.empty()) add(artists, artist, artist, {});
+        if (!album.empty()) add(albums, album + '\n' + (s.text(3).empty() ? artist : s.text(3)), album, s.text(3).empty() ? artist : s.text(3));
+        if (s.small(5)) {
+            analysed += seconds;
+            energy += seconds * s.real(6);
+            if (s.real(7) > 0 && s.real(8) >= 0.5) timed += seconds, bpm += seconds * s.real(7);
+        }
+    }
+    y.artists = static_cast<int>(artists.size());
+    const auto ranked = [](auto& m) {
+        std::vector<Ranked> all;
+        for (auto& [key, r] : m) all.push_back(std::move(r.first));
+        return top(std::move(all));
+    };
+    y.top_songs = top(std::move(y.top_songs));
+    y.top_artists = ranked(artists);
+    y.top_albums = ranked(albums);
+    // Only said when most of the year's music has been analysed, and the tempo when most of it has a clear beat.
+    if (y.seconds > 0 && analysed >= 0.5 * y.seconds) y.energy = energy / analysed;
+    if (y.seconds > 0 && timed >= 0.3 * y.seconds) y.bpm = bpm / timed;
+
+    Stmt fresh(db_, "SELECT COUNT(*) FROM (SELECT CASE WHEN t.artist<>'' THEN t.artist ELSE t.album_artist END AS who, MIN(p.first) AS first "
+                    "FROM (SELECT track, MIN(started_at) AS first FROM plays GROUP BY track) p JOIN tracks t ON t.id=p.track GROUP BY who) "
+                    "WHERE who<>'' AND first>=? AND first<?",
+               from, to);
+    fresh.step();
+    y.new_artists = fresh.small(0);
+    return y;
 }
 
 void Library::add_device(const Device& d) {
