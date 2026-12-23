@@ -409,3 +409,28 @@ switch, and the route with its 304).
 Tests: `app` (the catalog's `lufs` and `peak`, only for analysed songs), and on the JVM the strip fetch with its 304,
 broken and missing strips, the strip colours, loudness kept by id, and the gain: cut only, the peak limit, missing
 values, and multiplying with the fade and ducking.
+
+## Cleaner sound on the computer
+
+- The resampler's filter is a Kaiser-windowed sinc sized for its job: flat to 20 kHz (within 0.003 dB) and 115 dB
+  down from the lower Nyquist frequency on. A 44.1 kHz song's images above 20 kHz fell from −6.6 dB to −122 dB, a
+  96 kHz song's aliases from −12.7 dB to −119 dB, and the THD+N of a 1 kHz tone at −1 dBFS from −102 dB to −135 dB
+  (44.1 kHz) and −145 dB to −143 dB (96 kHz, float rounding). It costs 2.0 ms of one core per second of 44.1 kHz audio
+  with decoding, up from 1.3 ms; 2.3 ms for 96 kHz, up from 2.0.
+- The sound card is no longer always opened at 48 kHz. play() opens it at the song's own rate when miniaudio lists
+  that rate among the card's native ones, otherwise at the card's own rate, so a 44.1 kHz song on a 44.1 kHz card
+  goes out bit for bit at full volume with no gain and the equaliser off. A song that follows, gapless or crossfaded,
+  is resampled to the rate in use, so joins never wait for the card. On PulseAudio and PipeWire the card's rate is the
+  server's, so there it means no second resampling when the server runs at 44.1 kHz.
+- The limiter looks 2 ms ahead (the sound comes out 2.1 ms later), lowers the gain along a 2 ms ramp, lets it back
+  over about 80 ms and finds peaks between the samples at four times the rate. A full scale 1 kHz tone turned up by
+  6 dB used to have its peaks cut at 0 dBFS with −62 dB THD+N; it now stays at −1.03 dBTP with −151 dB THD+N, first
+  sample included. It only acts when a song's gain is above 1 or the equaliser is on.
+- A card that takes 16-bit integers gets triangular dither and rounding: miniaudio would cut towards zero, which left
+  the harmonics of a 1 kHz tone at −87 dBFS at −12 dB; now −48 dB. Float and wider cards are left alone.
+- The volume slider was already perceptual (cubed: half way is −18 dB) and ramped sample by sample over 10 ms; no
+  change.
+
+Tests: in `player` (passband, images, aliases and THD+N of both resampler paths, the card at 44.1 kHz bit for bit,
+gapless and crossfade into a 48 kHz song on it, the limiter's ceiling and THD+N at 1 and 9 kHz, untouched when not
+turned up, and the dither against miniaudio's).
