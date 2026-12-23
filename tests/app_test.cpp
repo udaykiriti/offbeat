@@ -684,6 +684,22 @@ void test_equaliser() {
     assert(heard.size() == 4 && heard[3][0] == -4);
     page.findChild<QSlider*>()->setValue(5);
     assert(heard.back()[0] == 2.5F && heard.back()[5] == 3.5F);
+
+    // Sound modes: off by default, the strength only for a mode that is on, and both reported together.
+    std::vector<std::pair<int, int>> modes;
+    QObject::connect(&page, &EqPage::mode_changed, [&](int m, int percent) { modes.emplace_back(m, percent); });
+    QSlider* strength = nullptr;
+    for (auto* s : page.findChildren<QSlider*>())
+        if (s->accessibleName() == "Sound mode strength in per cent") strength = s;
+    assert(strength && !strength->isEnabled() && strength->value() == 70);
+    click("Vocal mode");
+    assert((modes.size() == 1 && modes[0] == std::pair{1, 70} && strength->isEnabled()));
+    strength->setValue(40);
+    click("Off");
+    assert((modes.size() == 3 && modes[1] == std::pair{1, 40} && modes[2] == std::pair{0, 40} && !strength->isEnabled()));
+    EqPage night("", "", 2, 55);
+    for (auto* b : night.findChildren<QPushButton*>())
+        if (b->text() == "Night") assert((b->isChecked() && b->accessibleName() == "Sound mode: Night" && !b->accessibleDescription().isEmpty()));
 }
 
 void test_duplicates(const fs::path& dir) {

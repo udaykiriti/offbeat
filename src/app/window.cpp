@@ -124,8 +124,17 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
 
     pages_ = new QStackedWidget;
     lyrics_ = new LyricsPage(controller_, shared_);
-    equaliser_ = new EqPage(qs(lib_.setting("eq_speakers")), qs(lib_.setting("eq_headphones")));
+    const int mode = std::clamp(std::atoi(lib_.setting("sound_mode", "0").c_str()), 0, 3), strength = std::clamp(std::atoi(lib_.setting("sound_strength", "70").c_str()), 0, 100);
+    equaliser_ = new EqPage(qs(lib_.setting("eq_speakers")), qs(lib_.setting("eq_headphones")), mode, strength);
     player_.set_equaliser(equaliser_->curve());
+    player_.set_mode(static_cast<SoundMode::Mode>(mode), static_cast<float>(strength) / 100);
+    connect(equaliser_, &EqPage::mode_changed, this, [this](int m, int percent) {
+        player_.set_mode(static_cast<SoundMode::Mode>(m), static_cast<float>(percent) / 100);
+        guarded([&] {
+            lib_.set_setting("sound_mode", std::to_string(m));
+            lib_.set_setting("sound_strength", std::to_string(percent));
+        });
+    });
     connect(equaliser_, &EqPage::heard, this, [this](const Equaliser::Curve& c) { player_.set_equaliser(c); });
     connect(equaliser_, &EqPage::edited, this, [this](Output o, const QString& curve) {
         guarded([&] { lib_.set_setting(o == Output::headphones ? "eq_headphones" : "eq_speakers", curve.toStdString()); });
