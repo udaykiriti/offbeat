@@ -176,6 +176,11 @@ fun SettingsScreen(
                 }
             }
             item {
+                SwitchRow(stringResource(R.string.set_even_volume), stringResource(R.string.set_even_volume_text), settings.evenVolume) {
+                    onChange(settings.copy(evenVolume = it))
+                }
+            }
+            item {
                 SwitchRow(stringResource(R.string.set_resume), stringResource(R.string.set_resume_text), settings.resume) {
                     onChange(settings.copy(resume = it))
                 }

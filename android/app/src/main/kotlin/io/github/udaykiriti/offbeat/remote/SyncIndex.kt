@@ -46,6 +46,26 @@ object SyncIndex {
         if (!file.writeWhole(o.toString())) throw java.io.IOException("could not write ${file.name}")
     }
 
+    /** offbeat's loudness of each synced song it analysed: id -> (LUFS, peak), for Settings → Even volume. */
+    fun loudnessFile(context: Context) = File(context.filesDir, "loudness.json")
+
+    @Synchronized
+    fun readLoudness(file: File): Map<Long, Pair<Double, Double>> = try {
+        val o = JSONObject(file.readText())
+        o.keys().asSequence().associate { k -> o.getJSONArray(k).let { k.toLong() to (it.getDouble(0) to it.getDouble(1)) } }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    /** Adds or replaces entries; the rest stay. */
+    @Synchronized
+    fun putLoudness(file: File, entries: Map<Long, Pair<Double, Double>>) {
+        if (entries.isEmpty()) return
+        val o = JSONObject()
+        for ((id, m) in readLoudness(file) + entries) o.put(id.toString(), org.json.JSONArray().put(m.first).put(m.second))
+        if (!file.writeWhole(o.toString())) throw java.io.IOException("could not write ${file.name}")
+    }
+
     /** The offbeat id of the song at [location], or null when Wi-Fi sync did not put it there. */
     fun idOf(file: File, location: String): Long? = read(file).entries.firstOrNull { it.value == location }?.key
 

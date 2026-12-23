@@ -2,7 +2,7 @@
 """A fake offbeat for working on the phone app in an emulator. Python 3 standard library only.
 
 It answers the calls of docs/protocol*.md with made-up data: hello, pair, unpair, remote state/cmd/search,
-cover, sync catalog/file/lyrics, history and likes. It listens on 127.0.0.1 only; the Android emulator
+cover, sync catalog/file/lyrics/strip, history and likes. Loudness (lufs, peak) and colour strips are made up. It listens on 127.0.0.1 only; the Android emulator
 reaches it at 10.0.2.2:<port> ("Enter address instead" while pairing). The pairing code is 123456.
 
   python3 tools/fake_offbeat.py                    # made-up tone songs (WAV), generated covers
@@ -47,6 +47,19 @@ def png(seed, size):
         chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b"")
 
 
+def strip(seed, slices=512):
+    """A made-up colour strip as offbeat sends it: slices x (red, green, blue), quiet at both ends, sections in between."""
+    r = random.Random(seed)
+    cuts = sorted(r.sample(range(40, slices - 40), 5))
+    looks = [(r.random(), r.random(), r.random()) for _ in range(6)]
+    out = bytearray()
+    for i in range(slices):
+        part = sum(i >= c for c in cuts)
+        swell = min(1, i / 25, (slices - 1 - i) / 25) * (0.75 + 0.25 * math.sin(i / 3.0 + seed))
+        out += bytes(int(255 * min(1, max(0, v * swell + r.uniform(-.05, .05)))) for v in looks[part])
+    return bytes(out)
+
+
 def duration(path):
     if path.endswith(".wav"):
         with wave.open(path) as w: return w.getnframes() // w.getframerate()
@@ -83,8 +96,12 @@ def read_library(folder):
             artist, album = (parts[0], parts[1]) if len(parts) >= 3 else ("Unknown artist", "")
             title = re.sub(r"^\d+[ .-]*", "", os.path.splitext(f)[0])
             st = os.stat(full)
-            songs.append({"id": 100 + len(songs), "path": rel, "full": full, "size": st.st_size, "mtime": int(st.st_mtime),
+            i = 100 + len(songs)
+            songs.append({"id": i, "path": rel, "full": full, "size": st.st_size, "mtime": int(st.st_mtime),
                           "duration": duration(full), "title": title, "artist": artist, "album": album})
+            if i % 5 != 4:  # every fifth not analysed yet: no loudness, plays as it is
+                r = random.Random(i)
+                songs[-1].update(lufs=round(r.uniform(-20, -7), 2), peak=round(r.uniform(.6, 1.0), 4))
     return songs
 
 
@@ -198,7 +215,7 @@ def handler(fake):
             u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; p = u.path
             with fake.lock:
                 if (method, p) == ("GET", "/api/hello"):
-                    return self.send(200, {"app": "offbeat", "version": "0.3.0", "api": 1, "features": ["wait", "etag", "digest", "sent_at"]})
+                    return self.send(200, {"app": "offbeat", "version": "0.3.0", "api": 1, "features": ["wait", "etag", "digest", "sent_at", "strip"]})
                 if (method, p) == ("POST", "/api/pair"):
                     b = self.body() or {}
                     if b.get("code") != CODE: return self.err(401, "wrong code")
@@ -245,6 +262,13 @@ def handler(fake):
                     l = s and fake.lyrics(s)
                     if not l: return self.err(404, "no lyrics")
                     return self.send(200, l[1].encode(), "text/plain; charset=utf-8", [("X-Lyrics", "timed" if l[0] else "plain")])
+                if (method, p) == ("GET", "/api/sync/strip"):
+                    i = int(q.get("id", "0") or 0)
+                    if i not in fake.songs or i % 7 == 6: return self.err(404, "no strip")  # every seventh: none yet
+                    b = strip(i)
+                    head = [("ETag", '"%s"' % hashlib.sha1(b).hexdigest()[:24]), ("X-Strip-Slices", str(len(b) // 3)), ("Cache-Control", "private, no-cache")]
+                    if self.headers.get("If-None-Match") == head[0][1]: return self.send(304, b"", "application/octet-stream", head)
+                    return self.send(200, b, "application/octet-stream", head)
                 if (method, p) == ("POST", "/api/history"):
                     b = self.body()
                     if not isinstance(b, dict) or len(b.get("entries", [])) > 500: return self.err(400, "bad batch")
@@ -318,6 +342,12 @@ def self_test(fake):
     assert call("/api/sync/file?id=%d" % s["id"], token=t, headers={"Range": "bytes=10-", "If-Range": '"0-0"'})[0] == 200
     assert call("/api/sync/file?id=%d" % s["id"], token=t, headers={"Range": "bytes=%d-" % s["size"]})[0] == 416
     assert call("/api/history", {"entries": [{"event_id": "a"}]}, t)[0] == 200
+    assert "strip" in json.loads(call("/api/hello")[1])["features"]
+    assert any("lufs" in x and "peak" in x for x in cat["songs"]) and any("lufs" not in x for x in fake.songs.values())
+    code, rgb, h = call("/api/sync/strip?id=%d" % s["id"], token=t)
+    assert code == 200 and len(rgb) == 512 * 3 and h["X-Strip-Slices"] == "512"
+    assert call("/api/sync/strip?id=%d" % s["id"], token=t, headers={"If-None-Match": h["ETag"]})[0] == 304
+    assert call("/api/sync/strip?id=99999", token=t)[0] == 404
     assert "ids" in json.loads(call("/api/likes", token=t)[1])
     assert call("/api/unpair", {}, t)[0] == 200 and call("/api/likes", token=t)[0] == 401
     srv.shutdown()

@@ -389,3 +389,23 @@ switch, and the route with its 304).
 - Mini player: slides up when a song starts, its line glides instead of jumping, and the title fades to the next song. Its colour and the Now playing background fade between covers.
 - Library lists and grids fade in one after another when they first show, not while scrolling.
 - Settings, Appearance: Animations (on by default). Off, or with the system's Remove animations, every change is instant.
+
+## Phone app: colour seek bar and even volume
+
+- Now playing (on the phone and in Remote) paints the song's colour strip in the seek bar, as offbeat does: the part
+  already played at full strength, the rest dimmed, darker on light pages, and a white playhead with a dark ring that
+  shows on any colour. The bar is thicker with a strip and fades it in when Animations is on. It is drawn as one small
+  picture in the draw phase. Songs without a strip, and computers without the `strip` feature, keep the old bar.
+- Wi-Fi sync fetches the strips of every song of the ticked lists, including songs synced before, into the app's
+  own files next to the lyrics (`strips/<id>.rgb` with its ETag), so an unchanged strip is a 304 the next time.
+- Settings → Player → Even volume (on by default): songs from the computer are turned down towards −14 LUFS from
+  offbeat's own loudness measure, never up, so nothing clips; a decoded peak past full scale is brought under it.
+  Songs not from the computer, or not analysed yet, play as they are. It multiplies with the sleep timer's fade and
+  with ducking in one place, also for the gapless next song, and a change is heard at once.
+- offbeat's sync catalog carries each analysed song's `lufs` (integrated loudness, EBU R128) and `peak` (highest
+  sample); optional, api stays 1. Documented in docs/protocol-sync.md.
+- tools/fake_offbeat.py serves made-up strips and loudness.
+
+Tests: `app` (the catalog's `lufs` and `peak`, only for analysed songs), and on the JVM the strip fetch with its 304,
+broken and missing strips, the strip colours, loudness kept by id, and the gain: cut only, the peak limit, missing
+values, and multiplying with the fade and ducking.

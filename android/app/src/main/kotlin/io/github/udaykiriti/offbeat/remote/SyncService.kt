@@ -134,6 +134,9 @@ class SyncService : Service() {
             size == s.size
         }
         SyncIndex.put(index, found)
+        // For Settings → Even volume; from an older offbeat, or before it analysed a song, there is none.
+        SyncIndex.putLoudness(SyncIndex.loudnessFile(this), catalog.songs.values
+            .mapNotNull { s -> s.lufs?.let { l -> s.peak?.let { s.id to (l to it) } } }.toMap())
 
         val need = plan.fetch.sumOf { it.size }
         val free = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
@@ -203,6 +206,12 @@ class SyncService : Service() {
             resources.getQuantityString(R.plurals.sync_with_lyrics, n, n)
         } catch (e: IOException) {
             getString(R.string.sync_lyrics_stopped, getString(problemOf(e).words()))
+        }
+        // The seek bar's colours, from an offbeat that makes them; small, so for every song, quietly.
+        try {
+            val features = client.hello().optJSONArray("features")
+            if (features != null && (0 until features.length()).any { features.optString(it) == "strip" }) fetchStrips(client, ids, File(filesDir, "strips")) { cancel }
+        } catch (e: IOException) {  // only colours: the bar stays plain
         }
         if (Build.VERSION.SDK_INT < 29 && scan.isNotEmpty()) MediaScannerConnection.scanFile(this, scan.toTypedArray(), null, null)
 

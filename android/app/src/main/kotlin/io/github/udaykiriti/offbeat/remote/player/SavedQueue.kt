@@ -8,9 +8,11 @@ import java.io.FileOutputStream
  * the flush a power cut soon after can leave the renamed file empty on the flash file systems phones use. False when
  * the rename failed; the old file is then as it was.
  */
-fun File.writeWhole(text: String): Boolean {
+fun File.writeWhole(text: String): Boolean = writeWhole(text.toByteArray())
+
+fun File.writeWhole(bytes: ByteArray): Boolean {
     val tmp = File("$path.tmp")
-    FileOutputStream(tmp).use { it.write(text.toByteArray()); it.fd.sync() }
+    FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
     return tmp.renameTo(this) || run { tmp.delete(); false }
 }
 

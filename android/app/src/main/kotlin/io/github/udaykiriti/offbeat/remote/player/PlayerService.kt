@@ -85,6 +85,8 @@ class PlayerService : Service() {
     // Timed by the time since boot, so changing the clock does not move it.
     val sleep = SleepTimer(android.os.SystemClock::elapsedRealtime)
     private var ducked = false
+    private var curGain = 1f   // Even volume of [cur] and [next], from offbeat's loudness; applied in volume()
+    private var nextGain = 1f
     private var sleepShown: String? = null       // the notification's sleep text, redrawn when it changes
     private var widgetShown: List<Any?>? = null  // what the widget shows, redrawn when it changes
     private val prefs by lazy { applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
@@ -271,8 +273,16 @@ class PlayerService : Service() {
         changed()
     }
 
-    // The sleep fade, times the 20 % kept while a notification ducks the music.
-    private fun volume() { val v = sleep.volume() * if (ducked) 0.2f else 1f; cur?.setVolume(v, v) }
+    // The one place the volume is set: even volume, the sleep fade and ducking, multiplied. The gapless next player
+    // gets its own now, as it starts by itself the moment this one ends.
+    private fun volume() {
+        val even = prefs.getString(io.github.udaykiriti.offbeat.remote.Settings.EVEN_VOLUME, null) != "false"
+        cur?.let { val v = playerVolume(if (even) curGain else 1f, sleep.volume(), ducked); it.setVolume(v, v) }
+        next?.let { val v = playerVolume(if (even) nextGain else 1f, sleep.volume(), ducked); it.setVolume(v, v) }
+    }
+
+    /** Settings → Even volume changed: heard at once. */
+    fun volumeChanged() = volume()
 
     private fun sleepText(): String? = when {
         sleep.endOfSong -> getString(R.string.sleep_after_song)
@@ -310,7 +320,7 @@ class PlayerService : Service() {
         loading = true
         wantPlay = autoplay
         changed()
-        load(s) { p ->
+        load(s) { p, gain ->
             if (g != gen) { p?.release(); return@load }
             loading = false
             if (p == null) {
@@ -318,6 +328,7 @@ class PlayerService : Service() {
                 return@load open(wantPlay, 0, tries - 1)
             }
             cur = p
+            curGain = gain
             begin()
             if (at > 0) { p.seekTo(at.toInt()); counter?.seek(at) }
             if (wantPlay) resume() else changed()
@@ -332,8 +343,8 @@ class PlayerService : Service() {
         counter = PlayCounter(System.currentTimeMillis(), p.duration.toLong())
     }
 
-    // Makes the player for [s] on [loader], then gives it (null: will not open) to [done] on the main thread.
-    private fun load(s: Song, done: (MediaPlayer?) -> Unit) {
+    // Makes the player for [s] on [loader], then gives it (null: will not open) and its even volume to [done] on the main thread.
+    private fun load(s: Song, done: (MediaPlayer?, Float) -> Unit) {
         if (loader.isShutdown) return
         loader.execute {
             // create() throws IllegalStateException on some damaged files instead of returning null; either way it will not open.
@@ -343,7 +354,10 @@ class PlayerService : Service() {
                     setOnErrorListener { mp, _, _ -> failed(mp); true }
                 }
             } catch (e: RuntimeException) { null }
-            if (!main.post { done(p) }) p?.release()
+            // Only songs Wi-Fi sync put here have offbeat's measure; the rest play as they are.
+            val m = if (p == null) null else runCatching { offbeatId(this, s)?.let { SyncIndex.readLoudness(SyncIndex.loudnessFile(this))[it] } }.getOrNull()
+            val gain = evenGain(m?.first, m?.second)
+            if (!main.post { done(p, gain) }) p?.release()
         }
     }
 
@@ -356,10 +370,12 @@ class PlayerService : Service() {
         if (sleep.endOfSong) return
         val s = queue.peekNextItem() ?: return
         val g = gen
-        load(s) { n ->
+        load(s) { n, gain ->
             // Still the song after the same one? Else something changed while it opened, and it is not needed.
             if (n == null || g != gen || cur !== p || queue.peekNextItem() !== s || next != null) { n?.release(); return@load }
             next = n
+            nextGain = gain
+            volume()
             p.setNextMediaPlayer(n)
         }
     }
@@ -389,6 +405,7 @@ class PlayerService : Service() {
         if (queue.next() == null) { queue.rewind(); release(); n?.release(); return changed() }  // Play then starts from the top
         if (n == null) return open()
         p.release()
+        curGain = nextGain
         cur = n  // already playing: MediaPlayer started it the moment the last one ended
         begin()
         prepareNext()

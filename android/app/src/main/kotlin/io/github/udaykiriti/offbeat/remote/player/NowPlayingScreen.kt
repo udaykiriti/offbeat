@@ -160,6 +160,11 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
             }.getOrNull()
         }
     }
+    val strip by produceState<ImageBitmap?>(null, s) {  // Wi-Fi sync keeps them by offbeat id, like the lyrics
+        value = s?.let { song ->
+            io { offbeatId(ctx, song)?.let { stripImage(stripFile(File(ctx.filesDir, "strips"), it).takeIf(File::isFile)?.readBytes()) } }.getOrNull()
+        }
+    }
     fun svc(f: (PlayerService) -> Unit) { PlayerService.instance?.let(f) }
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
     val drag = remember { Animatable(0f) }
@@ -200,6 +205,7 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
                 onRepeat = { svc { it.setRepeat(PlayQueue.Repeat.entries[(it.queue.repeat.ordinal + 1) % 3]) } },
                 onVolume = { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (it * max).roundToInt(), 0) },
                 onArtTap = { lyricsOpen = true },
+                strip = strip,
                 titleAction = {
                     IconButton({
                         haptic.performHapticFeedback(if (liked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)

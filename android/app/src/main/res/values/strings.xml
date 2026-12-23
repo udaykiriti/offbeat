@@ -266,6 +266,8 @@
     <string name="set_gapless_text">The next song starts the moment this one ends.</string>
     <string name="set_resume">Resume where you left off</string>
     <string name="set_resume_text">The queue and the place in the song come back when the app opens.</string>
+    <string name="set_even_volume">Even volume</string>
+    <string name="set_even_volume_text">Songs from your computer play at about the same loudness: loud ones are turned down, never up. Other songs play as they are.</string>
     <string name="set_animations">Animations</string>
     <string name="set_animations_text">Covers slide, buttons spring and the playing song shows moving bars. Off, every change is instant, as with the system\'s Remove animations.</string>
     <string name="set_computer">Paired computer</string>

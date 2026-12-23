@@ -27,13 +27,15 @@ class SyncTest {
     private var digest: String? = sha256Field(java.security.MessageDigest.getInstance("SHA-256").digest(song))
     private var damaged = 0 // how many answers still carry one wrong byte
     private var catalogs = 0 // whole catalogs sent
+    private val strip = ByteArray(512 * 3) { (it * 7).toByte() }
+    private val strips = mutableListOf<String?>() // If-None-Match of each strip request
 
     private val catalog = """{
         "playlists":[{"name":"Road: trip","ids":[1,2,99]},{"name":"Road? trip","ids":[2]}],
         "liked":[3,1],
         "songs":[
           {"id":1,"path":"AC_DC/Live_/a.wav","size":300000,"mtime":1700000000,"duration":1,"title":"a","artist":"AC/DC","album":"Live?"},
-          {"id":2,"path":"Unknown artist/Unknown album/b.wav","size":5,"mtime":1,"duration":200,"title":"b","artist":""},
+          {"id":2,"path":"Unknown artist/Unknown album/b.wav","size":5,"mtime":1,"duration":200,"title":"b","artist":"","lufs":-9.46,"peak":0.9877},
           {"id":3,"path":"AC_DC/Live_/a (2).wav","size":7,"mtime":1,"duration":1,"title":"a","artist":"AC/DC"}]}"""
 
     @Before
@@ -79,6 +81,18 @@ class SyncTest {
             ex.sendResponseHeaders(status, b.size.toLong())
             ex.responseBody.use { it.write(b) }
         }
+        server.createContext("/api/sync/strip") { ex ->
+            val seen = ex.requestHeaders.getFirst("If-None-Match")
+            strips += seen
+            val body = when (ex.requestURI.query) { "id=1" -> strip; "id=2" -> ByteArray(4); else -> null }  // 2: broken
+            ex.responseHeaders.add("ETag", "\"s1\"")
+            when {
+                body == null -> ex.sendResponseHeaders(404, -1)
+                seen == "\"s1\"" -> ex.sendResponseHeaders(304, -1)
+                else -> { ex.sendResponseHeaders(200, body.size.toLong()); ex.responseBody.write(body) }
+            }
+            ex.close()
+        }
         server.createContext("/api/likes") { ex ->
             val b = "{\"ids\":[3,1]}".toByteArray()
             ex.sendResponseHeaders(200, b.size.toLong())
@@ -112,6 +126,8 @@ class SyncTest {
         assertEquals(SyncSong(1, "AC_DC/Live_/a.wav", 300000, 1700000000, 1, "a", "AC/DC", "Live?"), c.songs[1])
         assertEquals("AC_DC/Live_", c.songs.getValue(1).folder)
         assertEquals("300000-1700000000", c.songs.getValue(1).etag)
+        assertEquals(-9.46 to 0.9877, c.songs.getValue(2).let { it.lufs to it.peak })
+        assertNull(c.songs.getValue(1).lufs)  // not analysed yet, or an older offbeat
         for (bad in listOf("../x.mp3", "/etc/x", "a//b.mp3", "a/./b.mp3", "a\\b.mp3"))
             try {
                 parseCatalog(JSONObject("""{"songs":[{"id":1,"path":"$bad","size":1}]}""".replace("\\", "\\\\")))
@@ -337,5 +353,35 @@ class SyncTest {
         assertEquals(mapOf("Road_ trip" to listOf(2L, 1L), "Liked songs" to listOf(3L)), SyncIndex.readLists(f))
         assertEquals(6L, SyncIndex.rowOf("content://media/external_primary/audio/media/6"))
         assertNull(SyncIndex.rowOf("/sdcard/Music/b.wav"))
+    }
+
+    @Test
+    fun stripsGoToPrivateFilesAndAreNotSentTwice() {
+        val strips = File(dir, "strips")
+        strips.mkdirs()
+        File(strips, "3.rgb").writeBytes(ByteArray(3))  // offbeat has none any more
+        assertEquals(1, fetchStrips(client(), listOf(1L, 2L, 3L), strips) { false })
+        assertArrayEquals(strip, stripFile(strips, 1).readBytes())
+        assertEquals(setOf("1.rgb", "1.etag"), strips.list()!!.toSet())  // the broken one and the gone one are not kept
+        assertEquals(1, fetchStrips(client(), listOf(1L), strips) { false })
+        assertEquals("\"s1\"", this.strips.last())  // asked with the ETag: 304, the file stays
+        assertArrayEquals(strip, stripFile(strips, 1).readBytes())
+        assertEquals(0, fetchStrips(client(), listOf(1L), strips) { true })
+    }
+
+    @Test
+    fun stripColoursAreWholeTriples() {
+        assertArrayEquals(intArrayOf(0xFFFF8000.toInt(), 0xFF000001.toInt()), stripColors(byteArrayOf(-1, -128, 0, 0, 0, 1)))
+        assertNull(stripColors(ByteArray(0)))
+        assertNull(stripColors(ByteArray(4)))
+    }
+
+    @Test
+    fun loudnessIsKept() {
+        val f = File(dir, "loudness.json")
+        assertTrue(SyncIndex.readLoudness(f).isEmpty())
+        SyncIndex.putLoudness(f, mapOf(1L to (-9.5 to 1.0), 2L to (-20.0 to 0.5)))
+        SyncIndex.putLoudness(f, mapOf(1L to (-8.0 to 0.9)))
+        assertEquals(mapOf(1L to (-8.0 to 0.9), 2L to (-20.0 to 0.5)), SyncIndex.readLoudness(f))
     }
 }

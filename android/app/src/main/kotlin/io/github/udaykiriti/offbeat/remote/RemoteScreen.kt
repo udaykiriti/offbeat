@@ -52,6 +52,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -186,6 +188,7 @@ fun RemoteScreen(link: Link, seen: Boolean, snack: (String) -> Unit, onForget: (
     val pos = if (s == null) 0 else if (s.playing) minOf(s.durationMs, s.positionMs + now - stateAt) else s.positionMs
     val cover = remoteCover(client, t?.id, 512)
     val tint = rememberTint(cover)
+    val strip by produceState<ImageBitmap?>(null, t?.id) { value = t?.id?.let { id -> io { stripImage(client.strip(id)?.first) }.getOrNull() } }
     val settings = LocalOpenSettings.current
     Box(Modifier.fillMaxSize()) {
         NowPlaying(
@@ -211,6 +214,7 @@ fun RemoteScreen(link: Link, seen: Boolean, snack: (String) -> Unit, onForget: (
             onShuffle = { s?.let { send("shuffle", !it.shuffle) } },
             onRepeat = { s?.let { send("repeat", when (it.repeat) { "off" -> "all"; "all" -> "one"; else -> "off" }) } },
             onVolume = { send("volume", it.toDouble()) },
+            strip = strip,
             actions = {
                 SheetButton(Icons.Filled.Search, R.string.search) { searching = true }
                 SheetButton(Ic.QueueMusic, R.string.up_next) { queueOpen = true }

@@ -21,6 +21,7 @@ data class Settings(
     val gapless: Boolean = true,
     val resume: Boolean = true,
     val animations: Boolean = true,
+    val evenVolume: Boolean = true,
 ) {
     fun save(s: Store) {
         s.set(MODE, mode.key)
@@ -29,6 +30,7 @@ data class Settings(
         s.set(GAPLESS, gapless.toString())
         s.set(RESUME, resume.toString())
         s.set(ANIMATIONS, animations.toString())
+        s.set(EVEN_VOLUME, evenVolume.toString())
     }
 
     companion object {
@@ -38,11 +40,12 @@ data class Settings(
         const val GAPLESS = "gapless"
         const val RESUME = "resume"
         const val ANIMATIONS = "animations"
+        const val EVEN_VOLUME = "even_volume"
         const val ONBOARDED = "onboarded"
 
         fun read(s: Store) = Settings(themeModeOf(s.get(MODE)), accentOf(s.get(ACCENT)),
             s.get(LYRICS) != "false", s.get(GAPLESS) != "false", s.get(RESUME) != "false",
-            s.get(ANIMATIONS) != "false")
+            s.get(ANIMATIONS) != "false", s.get(EVEN_VOLUME) != "false")
 
         /** The first-run pages: once, and not for someone who paired before they existed (an update from 0.2). */
         fun showOnboarding(s: Store) = s.get(ONBOARDED) == null && s.get("token") == null

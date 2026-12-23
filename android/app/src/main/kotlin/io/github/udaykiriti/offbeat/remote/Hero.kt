@@ -60,7 +60,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -77,6 +84,8 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -114,16 +123,26 @@ fun Modifier.tinted(tint: Color?, strength: Float = 0.38f): Modifier {
     return background(Brush.verticalGradient(0f to top, 0.75f to MaterialTheme.colorScheme.background))
 }
 
+/** A colour strip's bytes (docs/protocol-sync.md) as a picture one pixel high, for the seek bar; null for none or a broken one. */
+fun stripImage(rgb: ByteArray?): ImageBitmap? =
+    rgb?.let(::stripColors)?.let { Bitmap.createBitmap(it, it.size, 1, Bitmap.Config.ARGB_8888).asImageBitmap() }
+
 /**
  * A thin track that thickens under the finger. Drag or tap to set it; [onSet] gets the fraction (0 to 1) on release.
  * TalkBack reads it as a slider, with [label] and [state], and can set it.
  */
 @Composable
 fun ThinBar(frac: Float, onSet: (Float) -> Unit, label: String, state: (Float) -> String, modifier: Modifier = Modifier,
-            enabled: Boolean = true, color: Color = MaterialTheme.colorScheme.onSurface, onDrag: (Float?) -> Unit = {}) {
+            enabled: Boolean = true, color: Color = MaterialTheme.colorScheme.onSurface, onDrag: (Float?) -> Unit = {},
+            strip: ImageBitmap? = null) {
     var drag by remember { mutableStateOf<Float?>(null) }
     val f = drag ?: frac.coerceIn(0f, 1f)
-    val thick by animateDpAsState(if (drag != null) 8.dp else 4.dp, motion(spring()), label = "thick")
+    val thick by animateDpAsState(if (strip != null) (if (drag != null) 14.dp else 10.dp) else if (drag != null) 8.dp else 4.dp,
+        motion(spring()), label = "thick")
+    // The strip fades in once read; on a light page its colours darken to 70 %, as offbeat paints it.
+    val shown by animateFloatAsState(if (strip != null) 1f else 0f, motion(tween(400)), label = "strip")
+    val dim = if (MaterialTheme.colorScheme.background.luminance() > 0.5f)
+        ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(0.7f, 0.7f, 0.7f, 1f) }) else null
     fun set(v: Float?) { drag = v; onDrag(v) }
     Box(modifier.fillMaxWidth().height(32.dp)
         .semantics {
@@ -145,14 +164,29 @@ fun ThinBar(frac: Float, onSet: (Float) -> Unit, label: String, state: (Float) -
             val y = size.height / 2 - h / 2
             val r = CornerRadius(h / 2)
             drawRoundRect(color.copy(alpha = 0.18f), Offset(0f, y), Size(size.width, h), r)
-            drawRoundRect(color, Offset(0f, y), Size(size.width * f, h), r)
-            drawCircle(color, (if (drag != null) 9.dp else 6.dp).toPx(), Offset(size.width * f, size.height / 2))
+            val head = Offset(size.width * f, size.height / 2)
+            val dot = (if (drag != null) 9.dp else 6.dp).toPx()
+            if (strip == null) {
+                drawRoundRect(color, Offset(0f, y), Size(size.width * f, h), r)
+                drawCircle(color, dot, head)
+                return@drawBehind
+            }
+            // Drawn here, not composed: only the picture is scaled, the played part at full strength, the rest at 38 %.
+            val at = IntOffset(0, y.roundToInt())
+            val to = IntSize(size.width.roundToInt(), h.roundToInt().coerceAtLeast(1))
+            clipPath(Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, y, size.width, y + h, r)) }) {
+                drawImage(strip, dstOffset = at, dstSize = to, alpha = 0.38f * shown, colorFilter = dim)
+                clipRect(right = head.x) { drawImage(strip, dstOffset = at, dstSize = to, alpha = shown, colorFilter = dim) }
+            }
+            // White with a dark ring, so it shows on any colour.
+            drawCircle(Color.Black.copy(alpha = 0.55f), dot + 2.dp.toPx(), head)
+            drawCircle(Color.White, dot, head)
         })
 }
 
 /** The seek bar with the times under it; the position is only sent on release. */
 @Composable
-fun SeekBar(posMs: Long, durMs: Long, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
+fun SeekBar(posMs: Long, durMs: Long, onSeek: (Long) -> Unit, modifier: Modifier = Modifier, strip: ImageBitmap? = null) {
     val dur = durMs.coerceAtLeast(1)
     var drag by remember { mutableStateOf<Float?>(null) }
     val off = MaterialTheme.colorScheme.onSurfaceVariant
@@ -160,7 +194,7 @@ fun SeekBar(posMs: Long, durMs: Long, onSeek: (Long) -> Unit, modifier: Modifier
     val res = androidx.compose.ui.platform.LocalResources.current
     Column(modifier) {
         ThinBar(posMs.coerceIn(0, dur).toFloat() / dur, { onSeek((it * dur).toLong()) }, stringResource(R.string.position),
-            { res.getString(R.string.time_of, timeText((it * dur).toLong()), timeText(durMs)) }, enabled = durMs > 0, onDrag = { drag = it })
+            { res.getString(R.string.time_of, timeText((it * dur).toLong()), timeText(durMs)) }, enabled = durMs > 0, onDrag = { drag = it }, strip = strip)
         Row(Modifier.fillMaxWidth()) {
             Text(timeText(shown), style = MaterialTheme.typography.labelMedium, color = off)
             Spacer(Modifier.weight(1f))
@@ -303,6 +337,7 @@ fun NowPlaying(
     titleAction: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
     fullScreen: Boolean = true,
+    strip: ImageBitmap? = null,
 ) {
     // Which way the last button or swipe went, for the cover's slide; a change long after one is the song ending: forward.
     var asked by remember { mutableStateOf(1 to 0L) }
@@ -315,7 +350,7 @@ fun NowPlaying(
             titleAction()
         }
         Spacer(Modifier.height(Space.m))
-        SeekBar(posMs, durMs, onSeek)
+        SeekBar(posMs, durMs, onSeek, strip = strip)
         Spacer(Modifier.height(Space.s))
         Transport(playing, shuffle, repeat, onToggle, prev, next, onShuffle, onRepeat)
         if (volume != null) { Spacer(Modifier.height(Space.s)); VolumeRow(volume, onVolume) }

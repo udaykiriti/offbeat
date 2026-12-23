@@ -162,7 +162,7 @@ private fun Root() {
     OffbeatTheme(settings, cover) {
         Surface(Modifier.fillMaxSize()) {
             if (onboarding) Onboarding { Settings.onboarded(store); onboarding = false }
-            else App(prefs, snap, settings) { settings = it; it.save(store) }
+            else App(prefs, snap, settings) { settings = it; it.save(store); PlayerService.instance?.volumeChanged() }
         }
     }
 }

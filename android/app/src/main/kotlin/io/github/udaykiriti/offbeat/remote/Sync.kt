@@ -20,6 +20,8 @@ import kotlin.random.Random
 data class SyncSong(
     val id: Long, val path: String, val size: Long, val mtime: Long, val duration: Long,
     val title: String, val artist: String, val album: String,
+    /** offbeat's measure of the song (EBU R128 integrated loudness, highest sample); null before offbeat analysed it. */
+    val lufs: Double? = null, val peak: Double? = null,
 ) {
     val etag get() = "$size-$mtime"
     val folder get() = path.substringBeforeLast('/', "")
@@ -47,7 +49,8 @@ fun parseCatalog(o: JSONObject): Catalog {
             throw IOException("bad song path from offbeat: $path")
         val id = s.getLong("id")
         songs[id] = SyncSong(id, path, s.getLong("size"), s.optLong("mtime"), s.optLong("duration"),
-            s.optString("title"), s.optString("artist"), s.optString("album"))
+            s.optString("title"), s.optString("artist"), s.optString("album"),
+            s.optDouble("lufs").takeIf { it.isFinite() }, s.optDouble("peak").takeIf { it.isFinite() })
     }
     val lists = mutableListOf(SyncList(LIKED, o.optJSONArray("liked").ids()))
     val p = o.optJSONArray("playlists") ?: JSONArray()
@@ -218,6 +221,40 @@ fun fetchLyrics(client: Client, ids: Collection<Long>, dir: File, cancelled: () 
         for (ext in listOf("lrc", "txt")) File(dir, "$id.$ext").takeIf { it != keep }?.delete()
         if (got == null || keep == null) continue
         if (!keep.writeWhole(got.second)) throw IOException("could not write ${keep.name}")
+        found++
+    }
+    return found
+}
+
+/** A strip's colours as ARGB, one a slice from the song's start to its end; null unless whole RGB triples. */
+fun stripColors(rgb: ByteArray): IntArray? {
+    if (rgb.isEmpty() || rgb.size % 3 != 0) return null
+    return IntArray(rgb.size / 3) { i ->
+        (0xFF shl 24) or ((rgb[3 * i].toInt() and 0xFF) shl 16) or ((rgb[3 * i + 1].toInt() and 0xFF) shl 8) or (rgb[3 * i + 2].toInt() and 0xFF)
+    }
+}
+
+/** Song [id]'s colour strip in [dir], as Wi-Fi sync keeps them: <id>.rgb, its ETag in <id>.etag. */
+fun stripFile(dir: File, id: Long) = File(dir, "$id.rgb")
+
+/**
+ * Fetches the colour strips of [ids] into [dir] (app-private), asking with the ETag of the one there, so an unchanged
+ * strip is not sent again; a song offbeat has none for loses its old one. Stops quietly when [cancelled].
+ * Returns how many songs have a strip.
+ */
+fun fetchStrips(client: Client, ids: Collection<Long>, dir: File, cancelled: () -> Boolean): Int {
+    dir.mkdirs()
+    var found = 0
+    for (id in ids) {
+        if (cancelled()) break
+        val rgb = stripFile(dir, id)
+        val tag = File(dir, "$id.etag")
+        val got = client.strip(id, tag.takeIf { rgb.isFile && it.isFile }?.readText())
+        if (got == null || (got.first.isNotEmpty() && stripColors(got.first) == null)) { rgb.delete(); tag.delete(); continue }
+        if (got.first.isNotEmpty()) {
+            if (!rgb.writeWhole(got.first)) throw IOException("could not write ${rgb.name}")
+            if (got.second == null) tag.delete() else tag.writeText(got.second!!)
+        }
         found++
     }
     return found

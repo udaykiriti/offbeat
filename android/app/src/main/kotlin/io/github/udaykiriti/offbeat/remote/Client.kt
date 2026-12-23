@@ -157,6 +157,26 @@ class Client(@Volatile var baseUrl: String, var token: String? = null) {
         }
     }
 
+    /**
+     * Song [id]'s colour strip (docs/protocol-sync.md) and its ETag; null when offbeat has none (404). When [seen] is the
+     * ETag of the strip the phone has, an unchanged one comes back as no bytes with that tag (304).
+     */
+    fun strip(id: Long, seen: String? = null): Pair<ByteArray, String?>? {
+        val c = open("GET", "/api/sync/strip?id=$id")
+        try {
+            if (seen != null) c.setRequestProperty("If-None-Match", seen)
+            when (val status = c.responseCode) {
+                304 -> return ByteArray(0) to seen
+                404 -> { c.errorStream?.use { readAtMost(it, 4096) }; return null }
+                200 -> return c.inputStream.use { readAtMost(it, 64 shl 10) } to c.getHeaderField("ETag")
+                else -> throw ApiException(status, "HTTP $status")
+            }
+        } catch (e: IOException) {
+            c.disconnect()
+            throw e
+        }
+    }
+
     /** offbeat's liked songs, by offbeat id. */
     fun likes(): Set<Long> = request("GET", "/api/likes").optJSONArray("ids").ids().toSet()
 
