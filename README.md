@@ -12,6 +12,7 @@
 <a href="https://github.com/udaykiriti/offbeat#formats"><img alt="ffmpeg optional" src="https://img.shields.io/badge/ffmpeg-optional-007808?logo=ffmpeg&logoColor=white"></a>
 <a href="https://github.com/udaykiriti/offbeat#how-it-picks-songs"><img alt="Works offline" src="https://img.shields.io/badge/works-100%25%20offline-2d5248"></a>
 <a href="https://github.com/udaykiriti/offbeat/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/udaykiriti/offbeat?color=5a3348"></a>
+<a href="https://discord.gg/Gy8vqU5nF"><img alt="Discord" src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white"></a>
 
 </div>
 
