@@ -462,3 +462,25 @@ turned up, and the dither against miniaudio's).
 Tests: in `player` (the measurements above, the parts of the mix adding up, night, wide, mono, switching, off bit for
 bit, a strength that is not a number), in `app` (the mode buttons, the strength slider and their names), and on the
 JVM the phone's curve at a strength, its headroom and level match, Equalizer's bands and the settings.
+
+## Handoff between computer and phone
+
+- On the phone, Continue here (on the Remote tab, and on Home as a card while the computer plays and the phone can reach
+  it) takes offbeat's queue and the place in the song from `GET /api/handoff`, plays the songs that are synced to the
+  phone in the same order from the same second, and then pauses the computer, which keeps its place. Songs that are
+  not on the phone are left out; when the playing one is not there, the next one it has starts from the beginning,
+  and a short note says so.
+- On the phone's Now playing, a computer button (read out as "Continue on <computer>") sends the phone's queue,
+  the songs that came from offbeat, with the place, shuffle and repeat, through `POST /api/handoff`; offbeat replaces
+  its queue in that order, seeks, plays and shows "Continued from <phone>". Then the phone pauses.
+- offbeat checks everything that comes in: a paired phone's token (401 without), bodies up to 64 KiB (413 above,
+  checked before the body is read), at most 2000 whole-number ids, an index inside the queue, a position that is a
+  number (clamped to the song), shuffle and repeat of the right kinds (400 otherwise, and nothing changes), and leaves
+  out ids it does not have (404 when none from the current one on is left). `hello` lists `handoff`; api stays 1.
+- Documented in docs/protocol-handoff.md. `android/tools/fake_offbeat.py` answers both routes.
+
+Tests: in `app` both routes, unknown ids, a missing current song, an index out of range, wrong types, too many songs,
+a body too big, no token, a position past the end, the order kept when shuffle goes off, the toast text and the
+feature in hello; on the JVM the mapping with missing songs and a missing current one, the cut of a long queue,
+parsing the answer and writing the request, and the phone's queue kept in order. Checked on the emulator against the
+fake offbeat with made-up songs. Not done: an automatic offer when the phone leaves the home Wi-Fi.
