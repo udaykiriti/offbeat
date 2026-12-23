@@ -19,6 +19,7 @@
 #include <QUrlQuery>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <chrono>
 #include <memory>
@@ -785,9 +786,15 @@ Party::Reply Party::sync_catalog(const QByteArray& seen) const {
             ids.append(static_cast<qint64>(t.id));
             if (!sent.emplace(t.id, true).second) continue;
             // artist and duration as in the .m3u8 that USB sync writes, so that the phone writes the same text
-            songs.append(QJsonObject{{"id", static_cast<qint64>(t.id)}, {"path", qs(it->second->to)}, {"size", static_cast<qint64>(it->second->bytes)},
-                                     {"mtime", mtime(t.path)}, {"duration", static_cast<int>(t.duration + 0.5)}, {"title", qs(t.title)},
-                                     {"artist", qs(t.artist)}, {"album", qs(t.album)}});
+            QJsonObject song{{"id", static_cast<qint64>(t.id)}, {"path", qs(it->second->to)}, {"size", static_cast<qint64>(it->second->bytes)},
+                             {"mtime", mtime(t.path)}, {"duration", static_cast<int>(t.duration + 0.5)}, {"title", qs(t.title)},
+                             {"artist", qs(t.artist)}, {"album", qs(t.album)}};
+            // Only for analysed songs; the phone evens loudness out with them. Rounded so the catalog's ETag stays put.
+            if (const Features* f = catalog_.features(t.id); f && f->peak > 0) {
+                song.insert("lufs", std::round(double{f->loudness} * 100) / 100);
+                song.insert("peak", std::round(double{f->peak} * 10000) / 10000);
+            }
+            songs.append(song);
         }
         if (i == 0) liked = ids;
         else playlists.append(QJsonObject{{"name", qs(lists[i].name)}, {"ids", ids}});

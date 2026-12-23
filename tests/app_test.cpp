@@ -1293,8 +1293,18 @@ void test_phone_app(const fs::path& dir) {
         assert(rig.catalog.find(songs[i]["id"].toInteger())->path == plan.files[i].from);
     }
     assert(songs[0]["duration"] == 30 && songs[0]["artist"] == "Band" && songs[0]["mtime"].toInteger() > 0);
+    assert(!songs[0].toObject().contains("lufs") && !songs[0].toObject().contains("peak"));  // not analysed yet
     assert(catalog["liked"].toArray() == QJsonArray{qint64(one)} && catalog["playlists"][0].toObject()["name"] == "Road: trip");
     assert(catalog["playlists"][0].toObject()["ids"].toArray() == (QJsonArray{qint64(two), qint64(one), qint64(three)}));
+    // Analysed songs carry their loudness and peak, for the phone's even volume.
+    Features loud;
+    loud.loudness = -9.4567F;
+    loud.peak = 0.98766F;
+    lib.set_features(one, loud);
+    rig.catalog.set(make_snapshot(lib, 0));
+    const QJsonArray measured = body(call("GET", "/api/sync/catalog", token))["songs"].toArray();
+    assert(measured[0]["id"].toInteger() == one && measured[0]["lufs"].toDouble() == -9.46 && measured[0]["peak"].toDouble() == 0.9877);
+    assert(!measured[1].toObject().contains("lufs"));
     const QByteArray listed = call("GET", "/api/sync/catalog", token);
     const QByteArray unchanged = call("GET", "/api/sync/catalog", token, {}, "If-None-Match: " + etag_of(listed) + "\r\n");
     assert(status(unchanged) == 304 && payload(unchanged).isEmpty() && status(call("GET", "/api/sync/catalog", token, {}, "If-None-Match: \"x\"\r\n")) == 200);

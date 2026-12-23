@@ -22,6 +22,10 @@ artist"; FAT-safe names; "name (2).ext" when two songs would land on one name, c
 The phone uses it as it is and never builds a path itself. `size` is bytes, `mtime` seconds since 1970,
 `duration` whole seconds. Song order inside a playlist is the order of `ids`.
 
+A song offbeat has analysed also carries `"lufs": -9.46` (its integrated loudness, EBU R128 / ITU-R BS.1770, in LUFS,
+two decimals) and `"peak": 0.9877` (its highest absolute sample, 1.0 = full scale, four decimals). Both are there or
+neither: a song not analysed yet has none, and api stays 1. The phone uses them to play songs at an even volume.
+
 The catalog has an `ETag`; the phone keeps the last one and asks with `If-None-Match`, so an unchanged catalog is a
 `304` of a few hundred bytes. It is gzipped when the phone takes it (about a fifth of the size).
 
