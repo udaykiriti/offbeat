@@ -17,6 +17,7 @@
 
 #include "analysis/fft.h"
 #include "decode/decode.h"
+#include "player/source.h"
 #include "player/tap.h"
 
 using namespace offbeat;
@@ -103,6 +104,70 @@ float biggest_step(const std::vector<float>& x, float before = 0) {
 }
 
 bool near(double a, double b, double tolerance) { return std::abs(a - b) <= tolerance; }
+
+// Least squares fit of c + a sin + b cos at hz over x[from, to) of one channel; the amplitude and what is left over,
+// as root mean squares.
+struct Fit {
+    double amp = 0, rest = 0;
+};
+Fit fit(const std::vector<float>& x, double hz, std::size_t from, std::size_t to) {
+    double m[3][4] = {};
+    const double w = 2 * std::numbers::pi * hz / kRate;
+    for (std::size_t i = from; i < to; ++i) {
+        const double f[3] = {1, std::sin(w * static_cast<double>(i)), std::cos(w * static_cast<double>(i))}, y = x[2 * i];
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) m[r][c] += f[r] * f[c];
+            m[r][3] += f[r] * y;
+        }
+    }
+    for (int k = 0; k < 3; ++k)  // Gauss-Jordan; the matrix is positive definite
+        for (int r = 0; r < 3; ++r)
+            if (r != k) {
+                const double q = m[r][k] / m[k][k];
+                for (int c = 0; c < 4; ++c) m[r][c] -= q * m[k][c];
+            }
+    const double c0 = m[0][3] / m[0][0], a = m[1][3] / m[1][1], b = m[2][3] / m[2][2];
+    double rest = 0;
+    for (std::size_t i = from; i < to; ++i) {
+        const double e = x[2 * i] - (c0 + a * std::sin(w * static_cast<double>(i)) + b * std::cos(w * static_cast<double>(i)));
+        rest += e * e;
+    }
+    return {std::hypot(a, b) / std::numbers::sqrt2, std::sqrt(rest / static_cast<double>(to - from))};
+}
+
+double db(double v) { return 20 * std::log10(std::max(v, 1e-12)); }
+
+// A tone at `rate` through Source, 48 kHz out, measured away from both ends.
+Fit through(int rate, double hz, double amp) {
+    const auto path = wav("rs.wav", rate, sine(hz, amp, rate), rate);
+    Source s(path);
+    std::vector<float> x(2 * kRate);
+    assert(s.read(x.data(), kRate) == static_cast<std::size_t>(kRate));
+    // Above the output's Nyquist frequency the tone itself must be gone, so all of it counts as left over.
+    return fit(x, hz < kRate / 2 ? hz : 1000, kRate / 4, 3 * kRate / 4);
+}
+
+// The resampler, in numbers: flat to 20 kHz, nothing folded back or mirrored into what is heard, a clean tone.
+void resampler() {
+    for (const int rate : {44100, 96000}) {
+        double lo = 1e9, hi = -1e9;
+        for (const double hz : {20.0, 100.0, 1000.0, 5000.0, 10000.0, 15000.0, 18000.0, 19000.0, 20000.0}) {
+            const double g = db(through(rate, hz, 0.5).amp / (0.5 / std::numbers::sqrt2));
+            lo = std::min(lo, g), hi = std::max(hi, g);
+        }
+        // Tones above 20 kHz: what comes out apart from the tone is an image or an alias.
+        double worst = -1e9;
+        const std::vector<double> high = rate == 44100 ? std::vector<double>{20500, 21000, 21500, 22000}
+                                                       : std::vector<double>{24500, 26000, 30000, 40000, 47000};
+        for (const double hz : high) worst = std::max(worst, db(through(rate, hz, 0.5).rest / (0.5 / std::numbers::sqrt2)));
+        const double amp = std::pow(10, -1 / 20.0);
+        const Fit t = through(rate, 1000, amp);
+        const double thdn = db(t.rest / t.amp);
+        std::printf("resampler %d -> 48000: passband %.4f .. %.4f dB to 20 kHz, images and aliases %.1f dB, THD+N %.1f dB\n", rate,
+                    lo, hi, worst, thdn);
+        assert((lo > -0.01 && hi < 0.01 && worst < -110 && thdn < -120));  // before: -6.6 and -12.7 dB of images, -102 dB THD+N
+    }
+}
 
 void gapless() {
     for (const int rate : {48000, 44100, 22050, 96000}) {
@@ -524,6 +589,7 @@ int main() {
     std::string pattern = std::filesystem::temp_directory_path() / "offbeat_player_XXXXXX";
     assert(mkdtemp(pattern.data()));
     dir = pattern;
+    resampler();
     gapless();
     crossfade();
     controls();

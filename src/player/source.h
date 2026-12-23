@@ -23,10 +23,13 @@ public:
         up_ = kOut / g;
         down_ = rate / g;
         if (up_ == down_) return;
-        const double cut = std::min(1.0, static_cast<double>(kOut) / rate);
-        half_ = 2 * static_cast<std::int64_t>(std::ceil(16 / cut));
+        // Flat to 20 kHz, and 115 dB down from the lower of the two Nyquist frequencies on, so nothing above it is
+        // mirrored or folded into what is heard. A Kaiser window, sized by Kaiser's formula for that transition.
+        const double stop = std::min(rate, kOut) / 2.0, pass = std::min(20000.0, 0.9 * stop), atten = 115;
+        const double cut = (pass + stop) / rate, width = 2 * std::numbers::pi * (stop - pass) / rate;
+        half_ = 2 * static_cast<std::int64_t>(std::ceil((atten - 7.95) / (2.285 * width) / 4));  // even, for read()
         taps_.resize(static_cast<std::size_t>(up_ * 2 * half_));
-        const double beta = 8, norm = std::cyl_bessel_i(0.0, beta);
+        const double beta = 0.1102 * (atten - 8.7), norm = std::cyl_bessel_i(0.0, beta);
         for (std::int64_t p = 0; p < up_; ++p) {
             float* t = &taps_[static_cast<std::size_t>(p * 2 * half_)];
             double sum = 0;

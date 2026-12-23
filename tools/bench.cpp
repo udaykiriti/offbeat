@@ -153,6 +153,18 @@ int main(int argc, char** argv) {
                     }
                     sink += static_cast<std::size_t>(out[0]);
                 }));
+    {
+        const std::string hi = dir + "/offbeat-bench-96.wav";
+        write_wav(hi, music(60, 96000), 96000);
+        std::printf("Source 96 -> 48 kHz, 1 minute           %8.2f\n", median_ms(kRuns, [&] {
+                        Source s(hi);
+                        std::vector<float> out(4096 * 2);
+                        while (s.read(out.data(), 4096) == 4096) {
+                        }
+                        sink += static_cast<std::size_t>(out[0]);
+                    }));
+        std::filesystem::remove(hi);
+    }
     {  // equal before and after a change that must not alter results
         const Features f = analyse_samples(song.data(), song.size() / 2, 2, kRate);
         std::uint64_t h = 14695981039346656037ULL;
