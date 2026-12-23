@@ -148,6 +148,11 @@ fun SettingsScreen(
                 }
                 if (settings.accent == Accent.COVER) Hint(R.string.accent_cover_hint)
             }
+            item {
+                SwitchRow(stringResource(R.string.set_animations), stringResource(R.string.set_animations_text), settings.animations) {
+                    onChange(settings.copy(animations = it))
+                }
+            }
 
             item { Section(Ic.Sync, R.string.set_sync) }
             item { Row2(stringResource(R.string.set_wifi_only), stringResource(R.string.set_wifi_only_text)) }

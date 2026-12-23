@@ -5,6 +5,10 @@ import android.util.LruCache
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -35,6 +39,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
@@ -50,7 +56,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -59,6 +69,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -81,6 +95,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Collections
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 
 /** Runs blocking [work] (network, files) off the main thread. */
 suspend fun <T> io(on: CoroutineDispatcher = Dispatchers.IO, work: () -> T): Result<T> = try {
@@ -136,7 +153,7 @@ fun rememberCover(key: String?, load: () -> Bitmap?): ImageBitmap? {
 @Composable
 fun Cover(image: ImageBitmap?, modifier: Modifier, corner: Dp = 8.dp) {
     Box(modifier.clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
-        Crossfade(image, label = "cover") { img ->
+        Crossfade(image, animationSpec = motion(tween()), label = "cover") { img ->
             if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Box(Modifier.fillMaxSize(), Alignment.Center) {
                 Icon(Ic.Note, null, Modifier.fillMaxSize(0.45f), tint = MaterialTheme.colorScheme.onSecondaryContainer)
@@ -175,12 +192,80 @@ fun Screen(
     }
 }
 
-/** Play or Pause, the icon turning from one to the other. */
+/** Play or Pause, one shrinking and fading as the other grows in; a plain swap when animations are off. */
 @Composable
 fun PlayPauseIcon(playing: Boolean, modifier: Modifier = Modifier) {
-    AnimatedContent(playing, transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) }, label = "play") { p ->
+    val motion = LocalMotion.current
+    AnimatedContent(playing, transitionSpec = {
+        if (!motion) EnterTransition.None togetherWith ExitTransition.None
+        else (scaleIn(tween(220), 0.5f) + fadeIn(tween(220))) togetherWith (scaleOut(tween(180), 0.5f) + fadeOut(tween(180)))
+    }, label = "play") { p ->
         Icon(if (p) Ic.Pause else Icons.Filled.PlayArrow, stringResource(if (p) R.string.pause else R.string.play), modifier)
     }
+}
+
+/**
+ * The place in a loop of 1.8 s that every [LevelBars] on screen reads: one clock for all of them, moved by the app only
+ * while the phone plays (and animations are on), so a paused song's bars stand still where they were.
+ */
+val LocalBeat = compositionLocalOf<androidx.compose.runtime.State<Float>> { mutableFloatStateOf(0f) }
+
+/** [LocalBeat]'s clock: frame by frame while [on], still otherwise. */
+@Composable
+fun rememberBeat(on: Boolean): androidx.compose.runtime.State<Float> {
+    val beat = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(on) {
+        if (!on) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) withFrameNanos { n -> beat.floatValue = (beat.floatValue + (n - last) / 1.8e9f) % 1f; last = n }
+    }
+    return beat
+}
+
+/** Bar [i]'s height (0 to 1) at [beat]: bounces 2, 3 and 4 times a loop, so the loop never shows a seam. */
+fun level(beat: Float, i: Int) = 0.3f + 0.7f * abs(sin((beat * (i + 2) + i * 0.27f) * PI)).toFloat()
+
+/**
+ * Three small bars in the accent beside the playing song. Only for show: they are not the sound (that would need
+ * the microphone permission). Drawn from [LocalBeat] in the draw phase, so a row never composes again for them.
+ */
+@Composable
+fun LevelBars(modifier: Modifier = Modifier) {
+    val beat = LocalBeat.current
+    val color = MaterialTheme.colorScheme.primary
+    Spacer(modifier.size(14.dp).drawBehind {
+        val w = size.width / 5
+        for (i in 0..2) {
+            val h = size.height * level(beat.value, i)
+            drawRoundRect(color, Offset(i * 2 * w, size.height - h), Size(w, h), CornerRadius(w / 2))
+        }
+    })
+}
+
+/** A list item that fades and slides into place when the list changes; simply there when animations are off. */
+fun LazyItemScope.animateItemIf(on: Boolean) = if (on) Modifier.animateItem() else Modifier
+
+/** The same for a grid item. */
+fun LazyGridItemScope.animateItemIf(on: Boolean) = if (on) Modifier.animateItem() else Modifier
+
+private const val INTRO_MS = 12 * 35f + 220f
+
+/** Time since a list first showed, for [intro]; already over when animations are off. */
+@Composable
+fun rememberIntro(): androidx.compose.runtime.State<Float> {
+    val motion = LocalMotion.current
+    val t = remember { Animatable(if (motion) 0f else INTRO_MS) }
+    LaunchedEffect(Unit) { t.animateTo(INTRO_MS, tween(INTRO_MS.toInt(), easing = LinearEasing)) }
+    return t.asState()
+}
+
+/**
+ * Item [i] of a list fades and rises in, a little after the one before, while [t] (from [rememberIntro]) runs: only
+ * the items there when the list first shows; those scrolled in later are simply there.
+ */
+fun Modifier.intro(t: androidx.compose.runtime.State<Float>, i: Int) = graphicsLayer {
+    val a = ((t.value - minOf(i, 12) * 35f) / 220f).coerceIn(0f, 1f)
+    if (a < 1f) { alpha = a; translationY = (1f - a) * 16.dp.toPx() }
 }
 
 /** A button that switches something on or off, with the toggle tick under the finger. */

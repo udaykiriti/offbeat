@@ -1,12 +1,18 @@
 package io.github.udaykiriti.offbeat.remote
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -36,7 +42,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -57,6 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -93,7 +103,7 @@ fun rememberTint(image: ImageBitmap?): Color? {
 fun tintColor(tint: Color?, strength: Float = 0.38f): Color {
     val bg = MaterialTheme.colorScheme.background
     val c by animateColorAsState(tint?.let { Color(mix(bg.toArgb(), it.toArgb(), strength.toDouble())) } ?: bg,
-        tween(600, easing = FastOutSlowInEasing), label = "tint")
+        motion(tween(600, easing = FastOutSlowInEasing)), label = "tint")
     return c
 }
 
@@ -113,7 +123,7 @@ fun ThinBar(frac: Float, onSet: (Float) -> Unit, label: String, state: (Float) -
             enabled: Boolean = true, color: Color = MaterialTheme.colorScheme.onSurface, onDrag: (Float?) -> Unit = {}) {
     var drag by remember { mutableStateOf<Float?>(null) }
     val f = drag ?: frac.coerceIn(0f, 1f)
-    val thick by animateDpAsState(if (drag != null) 8.dp else 4.dp, label = "thick")
+    val thick by animateDpAsState(if (drag != null) 8.dp else 4.dp, motion(spring()), label = "thick")
     fun set(v: Float?) { drag = v; onDrag(v) }
     Box(modifier.fillMaxWidth().height(32.dp)
         .semantics {
@@ -161,15 +171,29 @@ fun SeekBar(posMs: Long, durMs: Long, onSeek: (Long) -> Unit, modifier: Modifier
 
 /**
  * A cover that follows the finger sideways: past a third of its width it flies out and the next or previous song
- * comes in from the other side; less, and it springs back. A tap is [onTap].
+ * comes in from the other side; less, and it springs back. A tap is [onTap]. When [song] changes some other way (the
+ * buttons, the song ending, the computer) the new cover slides in from the side [travel] says: 1 from the right (next),
+ * -1 from the left (previous). After a swipe the swipe has moved it already, so it does not slide twice.
  */
 @Composable
-fun SwipeArt(onNext: () -> Unit, onPrev: () -> Unit, onTap: (() -> Unit)?, modifier: Modifier, content: @Composable (Modifier) -> Unit) {
+fun SwipeArt(song: Any?, travel: () -> Int, onNext: () -> Unit, onPrev: () -> Unit, onTap: (() -> Unit)?, modifier: Modifier,
+             content: @Composable (Modifier) -> Unit) {
     val x = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val motion = LocalMotion.current
     val haptic = LocalHapticFeedback.current
-    Box(modifier
+    var width by remember { mutableIntStateOf(0) }
+    var swipedAt by remember { mutableLongStateOf(0L) }
+    var shown by remember { mutableStateOf(song) }
+    LaunchedEffect(song) {
+        if (shown == song) return@LaunchedEffect
+        shown = song
+        // The computer answers a swipe a moment later: a change that soon after one is the swipe's own.
+        if (!motion || SystemClock.uptimeMillis() - swipedAt < 2500) return@LaunchedEffect
+        x.snapTo(travel() * width * 0.4f)
+        x.animateTo(0f, tween(340, easing = FastOutSlowInEasing))
+    }
+    Box(modifier.onSizeChanged { width = it.width }
         .pointerInput(onTap) { if (onTap != null) detectTapGestures { onTap() } }
         .pointerInput(Unit) {
             detectHorizontalDragGestures(
@@ -179,6 +203,7 @@ fun SwipeArt(onNext: () -> Unit, onPrev: () -> Unit, onTap: (() -> Unit)?, modif
                         if (abs(x.value) < w / 3) { if (motion) x.animateTo(0f) else x.snapTo(0f); return@launch }
                         val forward = x.value < 0
                         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        swipedAt = SystemClock.uptimeMillis()
                         if (forward) onNext() else onPrev()
                         if (!motion) { x.snapTo(0f); return@launch }
                         x.animateTo(if (forward) -w * 1.2f else w * 1.2f, tween(160))
@@ -186,7 +211,7 @@ fun SwipeArt(onNext: () -> Unit, onPrev: () -> Unit, onTap: (() -> Unit)?, modif
                         x.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
                     }
                 },
-                onDragCancel = { scope.launch { x.animateTo(0f) } },
+                onDragCancel = { scope.launch { if (motion) x.animateTo(0f) else x.snapTo(0f) } },
             ) { c, dx -> c.consume(); scope.launch { x.snapTo(x.value + dx) } }
         }, Alignment.Center) {
         content(Modifier.graphicsLayer {
@@ -223,6 +248,11 @@ fun Transport(
     val on = MaterialTheme.colorScheme.primary
     val off = MaterialTheme.colorScheme.onSurfaceVariant
     val haptic = LocalHapticFeedback.current
+    // The big button sinks a little under the finger and springs back.
+    val press = remember { MutableInteractionSource() }
+    val down by press.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (down) 0.88f else 1f,
+        motion(spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)), label = "press")
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         ToggleButton(shuffle, onShuffle) {
             Icon(Ic.Shuffle, stringResource(if (shuffle) R.string.shuffle_on else R.string.shuffle_off), tint = if (shuffle) on else off)
@@ -230,8 +260,8 @@ fun Transport(
         IconButton({ haptic.performHapticFeedback(HapticFeedbackType.ContextClick); onPrev() }, Modifier.size(64.dp)) {
             Icon(Ic.Previous, stringResource(R.string.previous), Modifier.size(40.dp))
         }
-        FilledIconButton({ haptic.performHapticFeedback(HapticFeedbackType.ContextClick); onToggle() }, Modifier.size(80.dp),
-            shape = CircleShape) {
+        FilledIconButton({ haptic.performHapticFeedback(HapticFeedbackType.ContextClick); onToggle() },
+            Modifier.size(80.dp).graphicsLayer { scaleX = scale; scaleY = scale }, shape = CircleShape, interactionSource = press) {
             PlayPauseIcon(playing, Modifier.size(40.dp))
         }
         IconButton({ haptic.performHapticFeedback(HapticFeedbackType.ContextClick); onNext() }, Modifier.size(64.dp)) {
@@ -274,6 +304,11 @@ fun NowPlaying(
     actions: @Composable RowScope.() -> Unit = {},
     fullScreen: Boolean = true,
 ) {
+    // Which way the last button or swipe went, for the cover's slide; a change long after one is the song ending: forward.
+    var asked by remember { mutableStateOf(1 to 0L) }
+    val travel = { if (SystemClock.uptimeMillis() - asked.second < 3000) asked.first else 1 }
+    val next = { asked = 1 to SystemClock.uptimeMillis(); onNext() }
+    val prev = { asked = -1 to SystemClock.uptimeMillis(); onPrev() }
     val controls: @Composable ColumnScope.() -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TitleBlock(title, subtitle, Modifier.weight(1f))
@@ -282,12 +317,12 @@ fun NowPlaying(
         Spacer(Modifier.height(Space.m))
         SeekBar(posMs, durMs, onSeek)
         Spacer(Modifier.height(Space.s))
-        Transport(playing, shuffle, repeat, onToggle, onPrev, onNext, onShuffle, onRepeat)
+        Transport(playing, shuffle, repeat, onToggle, prev, next, onShuffle, onRepeat)
         if (volume != null) { Spacer(Modifier.height(Space.s)); VolumeRow(volume, onVolume) }
         Row(Modifier.fillMaxWidth().padding(top = Space.xs), Arrangement.SpaceBetween, Alignment.CenterVertically, content = actions)
     }
     val artBox: @Composable (Modifier) -> Unit = { m ->
-        SwipeArt(onNext, onPrev, onArtTap, m) { inner -> art(inner.aspectRatio(1f).artShadow()) }
+        SwipeArt(title to subtitle, travel, next, prev, onArtTap, m) { inner -> art(inner.aspectRatio(1f).artShadow()) }
     }
     BoxWithConstraints(Modifier.fillMaxSize().tinted(tint).then(if (fullScreen) Modifier.systemBarsPadding() else Modifier.statusBarsPadding())) {
         if (maxWidth > maxHeight) Column(Modifier.fillMaxSize()) {

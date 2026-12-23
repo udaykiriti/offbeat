@@ -48,6 +48,7 @@ private val pages = listOf(
 fun Onboarding(onDone: () -> Unit) {
     val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
+    val motion = LocalMotion.current
     val last = pager.currentPage == pages.size - 1
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(Space.m), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), Arrangement.End) {
@@ -70,7 +71,7 @@ fun Onboarding(onDone: () -> Unit) {
             for (i in pages.indices) Box(Modifier.size(if (i == pager.currentPage) 10.dp else 8.dp).clip(CircleShape)
                 .background(if (i == pager.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline))
         }
-        Button({ if (last) onDone() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
+        Button({ if (last) onDone() else scope.launch { if (motion) pager.animateScrollToPage(pager.currentPage + 1) else pager.scrollToPage(pager.currentPage + 1) } },
             Modifier.widthIn(max = MaxContent).fillMaxWidth().padding(bottom = Space.s)) {
             Text(stringResource(if (last) R.string.get_started else R.string.next_page))
         }

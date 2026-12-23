@@ -233,7 +233,7 @@ fun RemoteScreen(link: Link, seen: Boolean, snack: (String) -> Unit, onForget: (
         // Indices count from the first song after the current one, as offbeat's queue does.
         LazyColumn(contentPadding = PaddingValues(bottom = Space.l)) {
             itemsIndexed(queue, key = { i, t -> "$i-${t.id}" }) { i, t ->
-                QueueRow(client, t, i, queue.size, Modifier.animateItem()) { cmd, value -> send(cmd, value) }
+                QueueRow(client, t, i, queue.size, animateItemIf(LocalMotion.current)) { cmd, value -> send(cmd, value) }
             }
         }
     }

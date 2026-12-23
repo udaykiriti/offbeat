@@ -5,7 +5,15 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -34,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -52,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import io.github.udaykiriti.offbeat.remote.*
 import io.github.udaykiriti.offbeat.remote.R
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.lifecycle.repeatOnLifecycle
 import java.io.File
@@ -66,12 +76,13 @@ import kotlin.math.roundToInt
 fun MiniPlayer(snap: Snap, image: ImageBitmap?, tint: Color?, shared: SharedTransitionScope, visible: AnimatedVisibilityScope, onOpen: () -> Unit) {
     val s = snap.song ?: return
     val haptic = LocalHapticFeedback.current
+    val motion = LocalMotion.current
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
-    val bg = tint?.let { Color(mix(base.toArgb(), it.toArgb(), 0.22)) } ?: base
+    val bg by animateColorAsState(tint?.let { Color(mix(base.toArgb(), it.toArgb(), 0.22)) } ?: base, motion(tween(600)), label = "mini")
     with(shared) {
         Surface(color = bg, shape = RoundedCornerShape(16.dp), shadowElevation = 6.dp,
             modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s, vertical = Space.xs)
-                .sharedBounds(rememberSharedContentState("player"), visible)
+                .sharedBounds(rememberSharedContentState("player"), visible, boundsTransform = boundsTransform(motion))
                 .pointerInput(Unit) {
                     var dy = 0f
                     detectVerticalDragGestures(onDragStart = { dy = 0f }, onDragEnd = { if (dy < -24.dp.toPx()) onOpen() }) { c, d -> c.consume(); dy += d }
@@ -79,11 +90,14 @@ fun MiniPlayer(snap: Snap, image: ImageBitmap?, tint: Color?, shared: SharedTran
                 .clickable(onClickLabel = stringResource(R.string.open_player), onClick = onOpen)) {
             Column {
                 Row(Modifier.padding(start = Space.s, end = Space.xs, top = Space.s, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(image, Modifier.size(44.dp).sharedElement(rememberSharedContentState("cover"), visible), 10.dp)
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (s.artist.isNotEmpty()) Text(s.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Cover(image, Modifier.size(44.dp).sharedElement(rememberSharedContentState("cover"), visible,
+                        boundsTransform = boundsTransform(motion)), 10.dp)
+                    Crossfade(s, Modifier.weight(1f).padding(horizontal = 12.dp), motion(tween(300)), label = "title") { song ->
+                        Column {
+                            Text(song.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (song.artist.isNotEmpty()) Text(song.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     IconButton({ haptic.performHapticFeedback(HapticFeedbackType.ContextClick); PlayerService.instance?.toggle() }) {
                         PlayPauseIcon(snap.playing)
@@ -92,12 +106,22 @@ fun MiniPlayer(snap: Snap, image: ImageBitmap?, tint: Color?, shared: SharedTran
                         Icon(Ic.Next, stringResource(R.string.next))
                     }
                 }
-                // The place is read only when drawing, so the line moves without composing anything again.
+                // The place comes 4 times a second; while playing the line glides on to where it will be at the next
+                // reading. It is read only when drawing, so the line moves without composing anything again.
                 val pos = rememberPosition()
+                val shown = remember { Animatable(pos.value.toFloat()) }
+                LaunchedEffect(snap.playing, motion) {
+                    snapshotFlow { pos.value }.collectLatest { p ->
+                        val ahead = (p + 250f).coerceAtMost(snap.durMs.toFloat())
+                        // Paused, a seek or a new song: straight there.
+                        if (!snap.playing || !motion || p < shown.value - 300 || p > shown.value + 2000) shown.snapTo(p.toFloat())
+                        else shown.animateTo(ahead, tween(250, easing = LinearEasing))
+                    }
+                }
                 val done = MaterialTheme.colorScheme.primary
                 Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)).drawBehind {
-                        val f = if (snap.durMs > 0) (pos.value.toFloat() / snap.durMs).coerceIn(0f, 1f) else 0f
+                        val f = if (snap.durMs > 0) (shown.value / snap.durMs).coerceIn(0f, 1f) else 0f
                         drawRect(done, size = size.copy(width = size.width * f))
                     })
                 Spacer(Modifier.height(6.dp))
@@ -105,6 +129,10 @@ fun MiniPlayer(snap: Snap, image: ImageBitmap?, tint: Color?, shared: SharedTran
         }
     }
 }
+
+/** How a shared cover and card move between the mini player and the full one; at once when animations are off. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+private fun boundsTransform(motion: Boolean) = BoundsTransform { _, _ -> if (motion) spring(visibilityThreshold = Rect.VisibilityThreshold) else snap() }
 
 /**
  * The full player for this phone: the shared hero with the heart, lyrics and the queue as sheets. Swipe down (or
@@ -136,6 +164,8 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val motion = LocalMotion.current
+    val pop = remember { Animatable(1f) }  // the heart's size: it pops when liked
     var back by remember { mutableFloatStateOf(0f) }
     PredictiveBackHandler { events ->
         try { events.collect { back = it.progress }; onClose() } catch (e: CancellationException) { back = 0f; throw e }
@@ -145,7 +175,7 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
         Surface(Modifier.fillMaxSize()
             .offset { IntOffset(0, drag.value.roundToInt()) }
             .graphicsLayer { val k = 1f - back * 0.08f; scaleX = k; scaleY = k; translationY = back * 64.dp.toPx() }
-            .sharedBounds(rememberSharedContentState("player"), visible)
+            .sharedBounds(rememberSharedContentState("player"), visible, boundsTransform = boundsTransform(motion))
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragEnd = { scope.launch { if (drag.value > 120.dp.toPx()) onClose() else drag.animateTo(0f) } },
@@ -153,7 +183,7 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
                 ) { c, dy -> c.consume(); scope.launch { drag.snapTo((drag.value + dy).coerceAtLeast(0f)) } }
             }) {
             NowPlaying(
-                art = { m -> Cover(image, m.sharedElement(rememberSharedContentState("cover"), visible), 20.dp) },
+                art = { m -> Cover(image, m.sharedElement(rememberSharedContentState("cover"), visible, boundsTransform = boundsTransform(motion)), 20.dp) },
                 tint = tint,
                 top = {
                     IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.close_player)) }
@@ -174,9 +204,10 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
                     IconButton({
                         haptic.performHapticFeedback(if (liked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
                         svc { it.toggleLike() }; liked = !liked
+                        if (liked && motion) scope.launch { pop.snapTo(0.6f); pop.animateTo(1f, spring(0.3f, 500f)) }
                     }, enabled = s != null) {
                         Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, stringResource(if (liked) R.string.unlike else R.string.like),
-                            tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }, tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 actions = {
@@ -266,7 +297,7 @@ private fun PhoneQueueSheet(snap: Snap, onClose: () -> Unit) {
         }
         if (next.isEmpty()) EmptyState(Ic.QueueMusic, stringResource(R.string.empty_up_next))
         LazyColumn(contentPadding = PaddingValues(bottom = Space.l)) {
-            itemsIndexed(next, key = { i, s -> "$i-${s.id}" }) { i, s -> SongRow(s, false, Modifier.animateItem()) { p?.jump(i) } }
+            itemsIndexed(next, key = { i, s -> "$i-${s.id}" }) { i, s -> SongRow(s, false, animateItemIf(LocalMotion.current)) { p?.jump(i) } }
         }
     }
 }
@@ -313,8 +344,9 @@ private fun LyricsSheet(lrc: Lrc?, s: Song?, image: ImageBitmap?, tint: Color?, 
                 verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 itemsIndexed(lrc.lines) { i, line ->
                     val now = i == at
-                    val color by androidx.compose.animation.animateColorAsState(
-                        if (!lrc.timed) MaterialTheme.colorScheme.onSurface else if (now) MaterialTheme.colorScheme.onSurface else faint, label = "line")
+                    val color by animateColorAsState(
+                        if (!lrc.timed) MaterialTheme.colorScheme.onSurface else if (now) MaterialTheme.colorScheme.onSurface else faint,
+                        motion(spring()), label = "line")
                     Text(line.text.ifEmpty { "♪" },
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).then(if (lrc.timed) Modifier.clickable { onSeek(line.ms) } else Modifier),
                         style = if (lrc.timed) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge,

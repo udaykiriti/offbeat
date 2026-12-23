@@ -9,6 +9,14 @@ import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +75,7 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SyncScreen(link: Link, onForget: (String) -> Unit) {
+    val motion = LocalMotion.current
     val ctx = LocalContext.current
     val res = LocalResources.current
     val prefs = remember { ctx.applicationContext.getSharedPreferences("offbeat", Context.MODE_PRIVATE) }
@@ -157,7 +166,9 @@ fun SyncScreen(link: Link, onForget: (String) -> Unit) {
                         Modifier.padding(horizontal = Space.m, vertical = Space.xs))
                 }
                 item {
-                    AnimatedContent(when { running -> 0; line.isNotEmpty() -> 1; synced == false && c != null -> 2; else -> 3 }, label = "status") { k ->
+                    AnimatedContent(when { running -> 0; line.isNotEmpty() -> 1; synced == false && c != null -> 2; else -> 3 }, transitionSpec = {
+                        if (motion) (fadeIn(tween(220, 90)) + scaleIn(tween(220, 90), 0.92f)) togetherWith fadeOut(tween(90)) else EnterTransition.None togetherWith ExitTransition.None
+                    }, label = "status") { k ->
                         when (k) {
                             0 -> ProgressCard(line, progress) { ctx.startService(Intent(ctx, SyncService::class.java).setAction(SyncService.CANCEL)) }
                             1 -> DoneCard(line)
@@ -175,7 +186,7 @@ fun SyncScreen(link: Link, onForget: (String) -> Unit) {
                     val on = l.name in chosen
                     val bytes = l.ids.toSet().sumOf { c?.songs?.get(it)?.size ?: 0L }
                     val name = if (l.name == LIKED) stringResource(R.string.liked_songs) else l.name
-                    Row(Modifier.animateItem().fillMaxWidth()
+                    Row(animateItemIf(motion).fillMaxWidth()
                         .toggleable(on, role = Role.Switch) {
                             haptic.performHapticFeedback(if (on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
                             chosen = if (on) chosen - l.name else chosen + l.name
@@ -228,7 +239,7 @@ private fun ProgressCard(line: String, progress: Float?, onCancel: () -> Unit) {
             }
             val bar = Modifier.padding(end = Space.s).fillMaxWidth().height(8.dp)
             if (progress != null) {
-                val shown by animateFloatAsState(progress, label = "progress")
+                val shown by animateFloatAsState(progress, motion(spring()), label = "progress")
                 LinearProgressIndicator({ shown }, bar, strokeCap = StrokeCap.Round, gapSize = 0.dp, drawStopIndicator = {})
             } else LinearProgressIndicator(bar, strokeCap = StrokeCap.Round)
             Row(verticalAlignment = Alignment.CenterVertically) {  // Cancel beside the line, not on a row of its own

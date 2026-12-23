@@ -5,7 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -36,8 +38,12 @@ val LocalFaint = staticCompositionLocalOf { Color.Gray }
 /** The mode Settings asks for, for screens that pick colours of their own (cover tints). */
 val LocalMode = staticCompositionLocalOf { ThemeMode.SYSTEM }
 
-/** False when the system's "Remove animations" is on. Compose's own animations follow it already; this is for the rest. */
+/** False when the system's "Remove animations" or the app's own Animations setting is off: then every change is instant. */
 val LocalMotion = staticCompositionLocalOf { true }
+
+/** [spec], or an instant change when animations are off. */
+@Composable
+fun <T> motion(spec: FiniteAnimationSpec<T>): FiniteAnimationSpec<T> = if (LocalMotion.current) spec else snap()
 
 private fun c(argb: Int) = Color(argb)
 
@@ -83,7 +89,11 @@ fun OffbeatTheme(settings: Settings, cover: Int?, content: @Composable () -> Uni
         Accent.COVER -> cover ?: if (dark) Accent.OFFBEAT.dark else Accent.OFFBEAT.light
         else -> if (dark) settings.accent.dark else settings.accent.light
     }
-    val accent by animateColorAsState(Color(wanted), tween(300, easing = FastOutSlowInEasing), label = "accent")
+    val motion = remember(ctx, settings.animations) {
+        settings.animations &&
+            android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }
+    val accent by animateColorAsState(Color(wanted), if (motion) tween(300, easing = FastOutSlowInEasing) else snap(), label = "accent")
     val p = palette(accent.toArgb(), mode)
     val colors = if (settings.accent == Accent.WALLPAPER && Build.VERSION.SDK_INT >= 31) {
         val d = if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
@@ -97,9 +107,6 @@ fun OffbeatTheme(settings: Settings, cover: Int?, content: @Composable () -> Uni
         else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         activity?.enableEdgeToEdge(bar, bar)
         onDispose {}
-    }
-    val motion = remember(ctx) {
-        android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
     }
     CompositionLocalProvider(LocalFaint provides c(p.faint), LocalMotion provides motion, LocalMode provides settings.mode) {
         MaterialTheme(colorScheme = colors, typography = typography, content = content)

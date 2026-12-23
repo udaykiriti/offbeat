@@ -23,7 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -415,6 +415,7 @@ private fun LibraryScreen(m: Music, snap: Snap, tab: Shelf, onTab: (Shelf) -> Un
     val ctx = LocalContext.current
     var refreshing by remember { mutableStateOf(false) }
     LaunchedEffect(m) { refreshing = false }
+    val motion = LocalMotion.current
     Screen(stringResource(R.string.tab_library), actions = {
         IconButton({ open(Pages.SEARCH) }) { Icon(Icons.Filled.Search, stringResource(R.string.search_phone)) }
     }) {
@@ -423,6 +424,7 @@ private fun LibraryScreen(m: Music, snap: Snap, tab: Shelf, onTab: (Shelf) -> Un
         }
         Spacer(Modifier.height(Space.s))
         PullToRefreshBox(refreshing, { refreshing = true; reload() }, Modifier.weight(1f)) {
+            val intro = key(tab) { rememberIntro() }  // each shelf's items come in once, when it first shows
             when {
                 m.songs.isEmpty() -> EmptyState(Ic.Library, stringResource(R.string.empty_music), title = stringResource(R.string.empty_music_title),
                     action = stringResource(R.string.reload)) { reload() }
@@ -437,18 +439,22 @@ private fun LibraryScreen(m: Music, snap: Snap, tab: Shelf, onTab: (Shelf) -> Un
                 tab == Shelf.ALBUMS -> LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(Space.m), horizontalArrangement = Arrangement.spacedBy(Space.m),
                     verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                    items(m.albums, key = { it.name + "\u0001" + it.artist }) { a -> AlbumTile(a, Modifier.animateItem()) { open(Pages.album(a)) } }
+                    itemsIndexed(m.albums, key = { _, it -> it.name + "\u0001" + it.artist }) { i, a ->
+                        AlbumTile(a, animateItemIf(motion).intro(intro, i)) { open(Pages.album(a)) }
+                    }
                 }
                 tab == Shelf.ARTISTS -> LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(Space.m), horizontalArrangement = Arrangement.spacedBy(Space.m),
                     verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                    items(m.artists, key = { it.name }) { a -> ArtistTile(a, Modifier.animateItem()) { open(Pages.artist(a.name)) } }
+                    itemsIndexed(m.artists, key = { _, it -> it.name }) { i, a ->
+                        ArtistTile(a, animateItemIf(motion).intro(intro, i)) { open(Pages.artist(a.name)) }
+                    }
                 }
                 else -> if (m.playlists.isEmpty()) EmptyState(Ic.QueueMusic, stringResource(R.string.empty_playlists))
                 else LazyColumn(Modifier.fillMaxSize()) {
-                    items(m.playlists, key = { it.name }) { p ->
+                    itemsIndexed(m.playlists, key = { _, it -> it.name }) { i, p ->
                         ListItem(
-                            modifier = Modifier.animateItem().clickable { open(Pages.playlist(p.name)) },
+                            modifier = animateItemIf(motion).intro(intro, i).clickable { open(Pages.playlist(p.name)) },
                             leadingContent = { SongMosaic(p.songs, Modifier.size(56.dp), 8.dp) },
                             headlineContent = { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text(pluralStringResource(R.plurals.songs, p.songs.size, p.songs.size)) },
@@ -467,6 +473,7 @@ private fun SongList(list: List<Song>, playingId: Long?, letters: Boolean = fals
     val state = rememberLazyListState()
     val index = remember(list) { if (letters && list.size > 30) letterIndex(list.map { it.title }) else emptyList() }
     val scope = rememberCoroutineScope()
+    val intro = rememberIntro()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(end = if (index.isEmpty()) 0.dp else 20.dp), state) {
             item {
@@ -479,22 +486,25 @@ private fun SongList(list: List<Song>, playingId: Long?, letters: Boolean = fals
                 }
             }
             itemsIndexed(list, key = { i, s -> "$i-${s.id}" }) { i, s ->  // a playlist may hold a song twice
-                SongRow(s, playingId == s.id) { PlayerService.play(ctx, list, i) }
+                SongRow(s, playingId == s.id, Modifier.intro(intro, i + 1)) { PlayerService.play(ctx, list, i) }
             }
         }
         if (index.isNotEmpty()) FastScroller(index, { i -> scope.launch { state.scrollToItem(i + 1) } }, Modifier.align(Alignment.CenterEnd))
     }
 }
 
-/** A song: cover, title, artist and album, length; the playing one in the accent. */
+/** A song: cover, title, artist and album, length; the playing one in the accent, with the moving bars. */
 @Composable
 fun SongRow(s: Song, current: Boolean, modifier: Modifier = Modifier, line: String = subtitle(s), onClick: () -> Unit) {
     ListItem(
         modifier = modifier.clickable(onClick = onClick),
         leadingContent = { SongCover(s, 144, Modifier.size(48.dp)) },
         headlineContent = {
-            Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (current) MaterialTheme.colorScheme.primary else Color.Unspecified, fontWeight = if (current) FontWeight.SemiBold else null)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (current) LevelBars(Modifier.padding(end = Space.s))
+                Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (current) MaterialTheme.colorScheme.primary else Color.Unspecified, fontWeight = if (current) FontWeight.SemiBold else null)
+            }
         },
         supportingContent = { if (line.isNotEmpty()) Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         trailingContent = { Text(timeText(s.durationMs), style = MaterialTheme.typography.labelMedium) },
@@ -563,13 +573,13 @@ private fun minutes(ms: Long): String {
     return pluralStringResource(R.plurals.minutes, min, min)
 }
 
-/** An album's song: its number (an accent bar for the playing one), title, the artist when it differs, length. */
+/** An album's song: its number (the moving bars for the playing one), title, the artist when it differs, length. */
 @Composable
 private fun TrackRow(n: Int, s: Song, current: Boolean, showArtist: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp).padding(horizontal = Space.m, vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(32.dp), Alignment.CenterStart) {
-            if (current) Ic.Note.let { Icon(it, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+            if (current) LevelBars(Modifier.size(16.dp))
             else Text("$n", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Column(Modifier.weight(1f)) {

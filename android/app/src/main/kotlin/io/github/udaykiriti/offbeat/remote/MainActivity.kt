@@ -18,6 +18,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
@@ -204,14 +206,20 @@ private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSett
     // Back on another tab goes Home first, then leaves the app. Screens opened later take Back before this.
     BackHandler(tab != Tab.HOME && !pairing && !settingsOpen) { tab = Tab.HOME }
 
-    SharedTransitionLayout {
+    // The mini player slides up when a song starts; when the full player folds into it, the shared cover does the moving.
+    var fromPlayer by remember { mutableStateOf(false) }
+    LaunchedEffect(playerOpen, snap.song == null) { if (playerOpen) fromPlayer = true else if (snap.song == null) fromPlayer = false }
+    val motion = LocalMotion.current
+    SharedTransitionLayout { CompositionLocalProvider(LocalBeat provides rememberBeat(snap.playing && motion)) {
         Box {
             Scaffold(
                 contentWindowInsets = WindowInsets(0),  // each screen's app bar takes the status bar
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = {
                     Column {
-                        AnimatedVisibility(snap.song != null && !playerOpen, enter = fadeIn(), exit = fadeOut()) {
+                        AnimatedVisibility(snap.song != null && !playerOpen,
+                            enter = if (!motion) EnterTransition.None else if (fromPlayer) fadeIn() else slideInVertically { it } + fadeIn(),
+                            exit = if (!motion) ExitTransition.None else if (playerOpen) fadeOut() else slideOutVertically { it } + fadeOut()) {
                             MiniPlayer(snap, image, tint, this@SharedTransitionLayout, this) { playerOpen = true }
                         }
                         NavigationBar {
@@ -248,12 +256,13 @@ private fun App(prefs: SharedPreferences, snap: Snap, settings: Settings, onSett
             }
             // The full player covers the tabs, which keep their place underneath. Closed with the song, so it does not
             // pop up by itself at the next one. The cover grows out of the mini player's.
-            AnimatedVisibility(playerOpen && snap.song != null, enter = fadeIn() + slideInVertically { it / 4 },
-                exit = fadeOut() + slideOutVertically { it / 4 }) {
+            AnimatedVisibility(playerOpen && snap.song != null,
+                enter = if (motion) fadeIn() + slideInVertically { it / 4 } else EnterTransition.None,
+                exit = if (motion) fadeOut() + slideOutVertically { it / 4 } else ExitTransition.None) {
                 PhoneNowPlaying(snap, image, tint, this@SharedTransitionLayout, this) { playerOpen = false }
             }
         }
-    }
+    } }
     LaunchedEffect(snap.song == null) { if (snap.song == null) playerOpen = false }
 }
 

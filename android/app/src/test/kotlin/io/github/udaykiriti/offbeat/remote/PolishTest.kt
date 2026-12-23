@@ -72,7 +72,7 @@ class PolishTest {
     @Test fun settingsRoundTrip() {
         val s = MapStore()
         assertEquals(Settings(), Settings.read(s))
-        val changed = Settings(ThemeMode.BLACK, Accent.COVER, syncLyrics = false, gapless = false, resume = false)
+        val changed = Settings(ThemeMode.BLACK, Accent.COVER, syncLyrics = false, gapless = false, resume = false, animations = false)
         changed.save(s)
         assertEquals("black", s.map["theme_mode"])
         assertEquals("cover", s.map["theme_accent"])
@@ -111,5 +111,13 @@ class PolishTest {
         assertEquals(NetProblem.SLOW, problemOf(SocketTimeoutException()))
         assertEquals(NetProblem.NO_ANSWER, problemOf(java.io.IOException("wrapped", ConnectException())))
         assertEquals(NetProblem.OTHER, problemOf(IllegalStateException()))
+    }
+
+    // The playing song's bars: never flat, never past the top, and the 1.8 s loop meets itself without a jump.
+    @Test fun levelBarsStayInRangeAndLoop() {
+        for (i in 0..2) {
+            for (k in 0..100) assertTrue(level(k / 100f, i) in 0.3f..1.0001f)
+            assertEquals(level(0f, i), level(1f, i), 1e-4f)
+        }
     }
 }
