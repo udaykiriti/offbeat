@@ -144,8 +144,9 @@ Window::Window(const std::string& db, Player::Output output) : lib_(db), player_
     connect(duplicates_, &DuplicatesPage::play_requested, this, [this](TrackId t) {
         if (catalog_.find(t)) controller_.play({t}, 0, true);
     });
+    year_ = new YearPage(db, shared_);
     if (output == Player::Output::device) connect(new Outputs(this), &Outputs::changed, equaliser_, &EqPage::set_output);
-    for (QWidget* page : {make_home(), make_library(), make_songs(), make_queue(), make_settings(), static_cast<QWidget*>(lyrics_), static_cast<QWidget*>(equaliser_), static_cast<QWidget*>(duplicates_)}) pages_->addWidget(page);
+    for (QWidget* page : {make_home(), make_library(), make_songs(), make_queue(), make_settings(), static_cast<QWidget*>(lyrics_), static_cast<QWidget*>(equaliser_), static_cast<QWidget*>(duplicates_), static_cast<QWidget*>(year_)}) pages_->addWidget(page);
     bar_ = new PlayerBar(controller_, player_, shared_);
     bar_->strip_of = [this](TrackId id) {
         std::string rgb;
@@ -310,6 +311,7 @@ QWidget* Window::make_sidebar() {
     add(library, Icon::library, tr("Library"));
     add(kLikedButton, Icon::heart, tr("Liked songs"));
     add(queue, Icon::queue, tr("Queue"));
+    add(year, Icon::year, tr("Your year"));
     add(equaliser, Icon::equaliser, tr("Equaliser"));
     add(settings, Icon::settings, tr("Settings"));
     connect(nav_, &QButtonGroup::idClicked, this, [this](int id) {

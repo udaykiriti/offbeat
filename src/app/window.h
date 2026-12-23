@@ -22,6 +22,7 @@
 #include "app/party.h"
 #include "app/playerbar.h"
 #include "app/worker.h"
+#include "app/yearpage.h"
 #include "library/library.h"
 
 class QVBoxLayout;
@@ -56,7 +57,7 @@ public:
     Window(const std::string& db, Player::Output output);
     ~Window() override;
 
-    enum Page { home, library, songs, queue, settings, lyrics, equaliser, duplicates };
+    enum Page { home, library, songs, queue, settings, lyrics, equaliser, duplicates, year };
     void go(Page page);
     void open(const std::vector<std::string>& paths);  // files or folders given by the user
     void raise_window();
@@ -189,6 +190,7 @@ private:
     LyricsPage* lyrics_ = nullptr;
     EqPage* equaliser_ = nullptr;
     DuplicatesPage* duplicates_ = nullptr;
+    YearPage* year_ = nullptr;
 
     std::unique_ptr<Worker> worker_;  // last, so that it stops before everything it talks to
 };

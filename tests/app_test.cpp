@@ -45,6 +45,7 @@
 #include "app/theme.h"
 #include "app/window.h"
 #include "app/worker.h"
+#include "app/yearpage.h"
 #include "wav.h"
 
 namespace fs = std::filesystem;
@@ -1629,6 +1630,45 @@ void test_discord(const std::shared_ptr<const Snapshot>& base) {
     qputenv("XDG_RUNTIME_DIR", old_run);
 }
 
+void test_year(const fs::path& dir) {
+    assert(sound_words(120.4, 0.7) == "Mostly upbeat, around 120 BPM" && sound_words(0, 0.2) == "Mostly calm" && sound_words(100, -1).isEmpty());
+    const fs::path music = dir / "year";
+    fs::create_directory(music);
+    for (int i = 0; i < 6; ++i)
+        write_wav(music / (std::to_string(i) + ".wav"), "Song " + std::to_string(i), "Artist " + std::to_string(i % 3), "Album " + std::to_string(i % 2));
+    const std::string db = dir / "year.db";
+    Library lib(db);
+    lib.scan({music});
+    const auto tracks = lib.tracks();
+    const int now = QDate::currentDate().year();
+    const std::int64_t jan = QDateTime(QDate(now, 1, 1), QTime(0, 0)).toSecsSinceEpoch();
+    for (int d = 0; d < 40; ++d) lib.add_play({tracks[static_cast<std::size_t>(d % 6)].id, jan + d * 86400 + 20 * 3600, 200, PlayEnd::finished, true});
+    lib.add_play({tracks[0].id, jan - 86400, 600, PlayEnd::finished, true});  // last year: ten minutes
+    Catalog catalog;
+    catalog.set(make_snapshot(lib, QDateTime::currentSecsSinceEpoch()));
+    Covers covers;
+    Shared shared{catalog, covers, {}, 0, false};
+    YearPage page(db, shared);
+    page.resize(1100, 900);
+    page.show();
+    wait_for([&] { return page.stats().year != 0 && !page.loading(); });
+    const YearStats s = page.stats();
+    assert(s.year == now && s.songs == 6 && s.seconds == 8000 && s.streak == 40 && s.top_songs.size() == 5);
+    assert((page.years() == std::vector<int>{now, now - 1}) && page.findChildren<QPushButton*>("tab").size() == 2);
+    auto* save = page.findChild<QPushButton*>();
+    assert(save->text() == "Save as picture" && save->isEnabled() && !page.findChild<QLabel*>("empty"));
+    assert(page.findChildren<QLabel*>("songtitle").size() >= 5 + 3 + 2);
+    QPushButton* last_year = nullptr;
+    for (auto* b : page.findChildren<QPushButton*>("tab"))
+        if (b->text() == QString::number(now - 1)) last_year = b;
+    last_year->click();
+    wait_for([&] { return page.stats().year == now - 1 && !page.loading(); });
+    auto* empty = page.findChild<QLabel*>("empty");
+    assert(empty && empty->isVisible() && empty->text().contains("10 min") && !save->isEnabled() && last_year->isChecked());
+    const QImage picture = year_picture(s, catalog);
+    assert(picture.size() == QSize(1080, 1920) && !picture.isNull());
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
@@ -1650,6 +1690,7 @@ int main(int argc, char** argv) {
     test_theme(dir);
     test_equaliser();
     test_duplicates(dir);
+    test_year(dir);
     test_phone(dir);
     test_party(s);
     test_phone_app(dir);

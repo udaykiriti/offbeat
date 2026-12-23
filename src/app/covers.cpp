@@ -12,7 +12,9 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
+#include <numbers>
 
 #include "library/library.h"
 
@@ -111,6 +113,15 @@ void draw_icon(QPainter& p, Icon icon, const QColor& c) {  // on a 24 x 24 grid
         line({{8, 9}, {16, 9}});
         line({{8, 12.7}, {13, 12.7}});
         break;
+    case Icon::year: {  // a five-pointed star
+        QPolygonF star;
+        for (int i = 0; i < 10; ++i) {
+            const double r = i % 2 ? 3.6 : 8.6, a = std::numbers::pi * (i / 5.0 - 0.5);
+            star << QPointF(12 + r * std::cos(a), 12.8 + r * std::sin(a));
+        }
+        p.drawPolygon(star);
+        break;
+    }
     case Icon::moon: {  // a crescent: a disc with a smaller one taken out at the top right
         QPainterPath disc, bite;
         disc.addEllipse(QPointF(12, 12), 8, 8);
