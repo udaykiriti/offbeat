@@ -484,3 +484,23 @@ a body too big, no token, a position past the end, the order kept when shuffle g
 feature in hello; on the JVM the mapping with missing songs and a missing current one, the cut of a long queue,
 parsing the answer and writing the request, and the phone's queue kept in order. Checked on the emulator against the
 fake offbeat with made-up songs. Not done: an automatic offer when the phone leaves the home Wi-Fi.
+
+## Your year in music
+
+- A new page, Your year, in the sidebar: a year's listening summed up from the play history, the phone's plays
+  included, all on this computer. Total time, songs, artists and artists new that year (first ever played then); the
+  top 5 songs, artists and albums by time heard, not by plays, with covers; the song played most on one day; the
+  busiest month (12 bars) and the hour you listen most (24 bars); the longest run of days with music; "your sound"
+  (mostly calm, calm and lively by turns, or mostly upbeat, with the average tempo) only when at least half of the
+  year's time has been analysed and, for the tempo, 30 % has a clear beat; and the song you fell for, the biggest
+  rise in plays from January–June to July–December (3 or more). A play counts for those two when it was finished or
+  heard for 30 seconds.
+- Years run from local midnight on 1 January; days and hours are local time, so a day with a clock change is one
+  day. Buttons above list only the years with plays; this year is shown first. Under an hour gives a short note
+  instead.
+- Save as picture: a 1080 × 1920 PNG of the highlights in the theme's colours, where you choose.
+- Worked out off the GUI thread each time the page opens: 100 000 plays of 3000 songs in about 125 ms here.
+
+Tests: in `library` (top lists by time, a streak across a month, the short day of a clock change in Berlin, the
+year's edge at local midnight, an empty year, the year buttons, the rise, the sound, and the 100 000-play timing
+under 300 ms), in `app` (the page offscreen, its year buttons and the empty note, and the picture's size).
