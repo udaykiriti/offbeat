@@ -254,14 +254,17 @@ private fun rememberSleepLeft(): androidx.compose.runtime.State<String?> {
     }
 }
 
+/** Narrow sides, so that the row's labels stay on one line on a 360 dp phone. */
+private val TightButton = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)
+
 /** The moon, with the time left beside it while the sleep timer runs. */
 @Composable
 private fun SleepButton(left: String?, onClick: () -> Unit) {
-    androidx.compose.material3.TextButton(onClick, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+    androidx.compose.material3.TextButton(onClick, contentPadding = TightButton, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
         contentColor = if (left != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)) {
         Icon(Ic.Moon, null, Modifier.size(20.dp))
-        Spacer(Modifier.width(Space.s))
-        Text(left ?: stringResource(R.string.sleep_timer))
+        Spacer(Modifier.width(Space.xs))
+        Text(left ?: stringResource(R.string.sleep_timer), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -298,11 +301,11 @@ private fun SleepSheet(onClose: () -> Unit) {
 /** A labelled button that opens a sheet (lyrics, up next, search). */
 @Composable
 fun SheetButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Int, onClick: () -> Unit) {
-    androidx.compose.material3.TextButton(onClick, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+    androidx.compose.material3.TextButton(onClick, contentPadding = TightButton, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
         Icon(icon, null, Modifier.size(20.dp))
-        Spacer(Modifier.width(Space.s))
-        Text(stringResource(label))
+        Spacer(Modifier.width(Space.xs))
+        Text(stringResource(label), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

@@ -504,3 +504,9 @@ fake offbeat with made-up songs. Not done: an automatic offer when the phone lea
 Tests: in `library` (top lists by time, a streak across a month, the short day of a clock change in Berlin, the
 year's edge at local midnight, an empty year, the year buttons, the rise, the sound, and the 100 000-play timing
 under 300 ms), in `app` (the page offscreen, its year buttons and the empty note, and the picture's size).
+
+## Phone app: the Previous icon
+
+- The Previous button's triangle was drawn too low and cut off, on Now playing and in Remote; it now mirrors Next.
+  The widget's icon has the same correction.
+- The labels under the controls (Lyrics, Sleep timer, Up next) stay on one line on narrow phones.
