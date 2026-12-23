@@ -13,6 +13,7 @@
 
 #include "analysis/fft.h"
 #include "miniaudio.h"
+#include "player/limiter.h"
 #include "player/source.h"
 #include "player/tap.h"
 
@@ -135,10 +136,11 @@ struct Player::Impl {
     std::array<Voice*, kMaxOut> outs{};
     std::size_t n_outs = 0;
     std::uint64_t my_applied = 0;
-    float master = 1, vol = -1, limit = 1;
+    float master = 1, vol = -1;
     i64 declick = Player::kRate / 200;  // 5 ms
     bool frozen = false;
     Equaliser eq{Player::kRate};
+    Limiter limiter{Player::kRate};
 
     // Worker only.
     std::vector<std::unique_ptr<Voice>> voices;
@@ -251,6 +253,7 @@ struct Player::Impl {
         for (std::size_t i = 0; i < n; ++i) {
             frozen = still && master <= 0;
             float l = 0, r = 0;
+            bool boost = eq.active();
             if (!frozen) {
                 if (cur && cur->ended()) {
                     push(PlayerEvent::finished, cur->item.token);
@@ -267,6 +270,7 @@ struct Player::Impl {
                     }
                 }
                 const auto add = [&](Voice& v) {
+                    boost |= v.item.gain > 1;
                     if (v.rd != v.wr) {
                         const float g = v.gain() * v.item.gain;
                         const std::size_t at = 2 * (v.rd++ % kRing);
@@ -287,14 +291,13 @@ struct Player::Impl {
                     }
                 }
                 eq.run(l, r);
-                // shortcut: the limiter has no look-ahead, so a hard peak is flattened; add 2 ms if gains above +6 dB get common
-                const float peak = std::max(std::abs(l), std::abs(r));
-                if (peak * limit > 1) limit = 1 / peak;
-                l = std::clamp(l * limit, -1.0F, 1.0F) * master;
-                r = std::clamp(r * limit, -1.0F, 1.0F) * master;
-                if (limit < 1) limit = std::min(1.0F, limit + (1 - limit) * 1e-4F + 1e-7F);
+                l *= master;
+                r *= master;
                 master = std::clamp(master + (still ? -1.0F : 1.0F) / static_cast<float>(declick), 0.0F, 1.0F);
             }
+            limiter.run(l, r, boost);  // also while frozen: zeros push out what it holds
+            l = std::clamp(l, -1.0F, 1.0F);  // unboosted, only a resampled song's own overs come here
+            r = std::clamp(r, -1.0F, 1.0F);
             scope.put((l + r) / 2);
             const float ramp = 1.0F / static_cast<float>(2 * declick);
             vol += std::clamp(target - vol, -ramp, ramp);
@@ -520,7 +523,7 @@ struct Player::Impl {
             free_voice(v);
         }
         vol = -1;
-        limit = 1;
+        limiter.set_rate(r);
         rate.store(r);
         declick = r / 200;
         std::lock_guard l(m);
@@ -698,6 +701,8 @@ void Player::set_equaliser(const Equaliser::Curve& db) {
 }
 
 int Player::rate() const { return d_->rate.load(); }
+
+int Player::latency() const { return Limiter::latency(rate()); }
 
 bool Player::playing() const { return current() != 0 && !d_->paused.load(); }
 

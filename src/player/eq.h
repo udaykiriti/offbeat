@@ -52,6 +52,8 @@ public:
         target_[kBands].store(static_cast<float>(-top), std::memory_order_relaxed);
     }
 
+    bool active() const { return active_; }  // callback only
+
     void run(float& l, float& r) {
         if (tick_++ % kStep == 0) update();
         if (!active_) return;

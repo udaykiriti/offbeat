@@ -52,6 +52,7 @@ public:
 
     static constexpr int kRate = 48000;   // before a song has been played, or the card cannot say
     int rate() const;                     // of what comes out: the card's own, or the song's if the card can run at it
+    int latency() const;                  // frames from the mixer to the card: the limiter looks 2 ms ahead
     void render(float* stereo, std::size_t frames);  // Output::none only: produce the next frames at rate()
 
 private:

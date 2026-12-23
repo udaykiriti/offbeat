@@ -17,6 +17,7 @@
 #include "analysis/fingerprint.h"
 #include "decode/decode.h"
 #include "player/eq.h"
+#include "player/limiter.h"
 #include "player/source.h"
 
 using namespace offbeat;
@@ -143,6 +144,15 @@ int main(int argc, char** argv) {
         std::vector<float> x(song.begin(), song.begin() + 48000 * 2 * 10);
         std::printf("EQ, 10 s at 48 kHz                     %8.2f\n", median_ms(kRuns, [&] {
                         for (std::size_t i = 0; i < x.size(); i += 2) eq.run(x[i], x[i + 1]);
+                    }));
+        sink += static_cast<std::size_t>(x[100] * 1000);
+    }
+    for (const bool on : {false, true}) {
+        Limiter lim(48000);
+        std::vector<float> x(song.begin(), song.begin() + 48000 * 2 * 10);
+        for (float& v : x) v *= 4;
+        std::printf("limiter, 10 s at 48 kHz, %s          %8.2f\n", on ? "engaged" : "idle   ", median_ms(kRuns, [&] {
+                        for (std::size_t i = 0; i < x.size(); i += 2) lim.run(x[i], x[i + 1], on);
                     }));
         sink += static_cast<std::size_t>(x[100] * 1000);
     }

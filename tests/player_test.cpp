@@ -17,6 +17,7 @@
 
 #include "analysis/fft.h"
 #include "decode/decode.h"
+#include "player/limiter.h"
 #include "player/source.h"
 #include "player/tap.h"
 
@@ -84,6 +85,15 @@ std::vector<float> pull(Player& p, double seconds) {
     std::vector<float> x(2 * n);
     p.render(x.data(), n);
     for (float v : x) assert(std::isfinite(v) && std::abs(v) <= 1);
+    return x;
+}
+
+// The first `seconds` that come out of a player that has been silent until now, without the limiter's look-ahead.
+std::vector<float> heard(Player& p, double seconds) {
+    const auto late = static_cast<std::ptrdiff_t>(p.latency());
+    auto x = pull(p, seconds + static_cast<double>(late) / kRate);
+    assert(std::all_of(x.begin(), x.begin() + 2 * late, [](float v) { return v == 0; }));
+    x.erase(x.begin(), x.begin() + 2 * late);
     return x;
 }
 
@@ -169,6 +179,48 @@ void resampler() {
     }
 }
 
+// The largest value between the samples of the left channel too, by 8 times oversampling with a long windowed sinc.
+double true_peak(const std::vector<float>& x) {
+    constexpr int kHalf = 48, kOver = 8;
+    const auto n = static_cast<int>(x.size() / 2);
+    double top = 0;
+    for (int i = kHalf; i < n - kHalf; ++i)
+        for (int k = 0; k < kOver; ++k) {
+            double v = 0;
+            for (int j = -kHalf + 1; j <= kHalf; ++j) {
+                const double t = j - static_cast<double>(k) / kOver, a = std::numbers::pi * t;
+                const double w = 0.5 + 0.5 * std::cos(std::numbers::pi * t / kHalf);
+                v += x[static_cast<std::size_t>(2 * (i + j))] * (std::abs(a) < 1e-9 ? 1 : std::sin(a) / a) * w;
+            }
+            top = std::max(top, std::abs(v));
+        }
+    return top;
+}
+
+// A full scale tone turned up by 6 dB: the limiter holds it under its ceiling, between the samples too, from the
+// first sample on, and distorts it far less than cutting the peaks off did (THD+N -62 dB, peaks at 0 dBFS).
+void limiter() {
+    const double ceiling = db(Limiter::kCeiling);
+    for (const double hz : {1000.0, 9000.0}) {
+        const auto tone = wav("full.wav", 3 * kRate, sine(hz, 1, kRate, 3));  // off the sample points a little
+        Player p(Player::Output::none);
+        p.play({1, tone, 2});
+        const auto x = pull(p, 2);
+        double peak = 0;
+        for (float v : x) peak = std::max(peak, static_cast<double>(std::abs(v)));
+        const Fit f = fit(x, hz, kRate / 2, 2 * kRate - 1000);
+        const double thd = db(f.rest / f.amp), top = db(true_peak(x));
+        std::printf("limiter, +6 dB full scale %.0f Hz: peak %.2f dBFS, true peak %.3f dBTP, THD+N %.1f dB\n", hz, db(peak), top, thd);
+        assert((db(peak) <= ceiling && top <= ceiling && thd < -100));
+    }
+    // Not turned up and the equaliser off: it lets everything by as it is, full scale too.
+    const auto tone = wav("full.wav", kRate, sine(9000, 1, kRate, 3));
+    Player p(Player::Output::none);
+    p.play({1, tone});
+    const auto x = heard(p, 0.5);
+    for (int i = 0; i < kRate / 2; ++i) assert(x[static_cast<std::size_t>(2 * i)] == sine(9000, 1, kRate, 3)(i).first);
+}
+
 void gapless() {
     for (const int rate : {48000, 44100, 22050, 96000}) {
         const int cut = rate / 2;
@@ -177,12 +229,14 @@ void gapless() {
         p.play({1, a});
         p.set_next({2, b});
         const auto x = pull(p, 1.2);
+        const int late = p.latency();
+        for (int i = 0; i < late; ++i) assert(x[static_cast<std::size_t>(2 * i)] == 0);
         double worst = 0;
         for (int i = 0; i < kRate; ++i)
-            worst = std::max(worst, std::abs(x[static_cast<std::size_t>(2 * i)] - 0.5 * std::sin(2 * std::numbers::pi * 441.3 * i / kRate)));
+            worst = std::max(worst, std::abs(x[static_cast<std::size_t>(2 * (i + late))] - 0.5 * std::sin(2 * std::numbers::pi * 441.3 * i / kRate)));
         std::printf("gapless at %d Hz: largest error %.6f\n", rate, worst);
         assert(worst < (rate == kRate ? 1e-6 : 0.004));
-        for (std::size_t i = 2 * kRate; i < x.size(); ++i) assert(x[i] == 0);
+        for (std::size_t i = 2 * static_cast<std::size_t>(kRate + late); i < x.size(); ++i) assert(x[i] == 0);
         assert(log(p) == "s1 f1 s2 f2");
         assert(p.current() == 0 && !p.playing() && p.position() == 0);
     }
@@ -195,11 +249,14 @@ void crossfade() {
     p.set_crossfade(1);
     p.play({1, a, 1, 0, 3.5});
     p.set_next({2, b, 1, 0.5, 0});
-    const auto x = pull(p, 6);
+    auto x = heard(p, 5);
+    // faded in at 2.5 s from 0.5 s on; the mixer is ahead of what is heard by the limiter's look-ahead
+    assert(near(p.position(), 3 + static_cast<double>(p.latency()) / kRate, 1e-6));
+    const auto rest = pull(p, 1);
+    x.insert(x.end(), rest.begin(), rest.end());
     for (std::size_t i = 0; i < 2 * 6 * kRate; i += 2) assert(near(x[i] * x[i] + x[i + 1] * x[i + 1], 0.25, 1e-4));
     const auto left = [&](double s) { return x[2 * static_cast<std::size_t>(s * kRate)]; };
     assert(left(2.49) == 0.5F && left(2.6) < 0.5F && near(left(3), 0.5 * std::sqrt(0.5), 1e-3) && near(left(3.5), 0, 1e-3));
-    assert(near(p.position(), 4, 1e-6));  // faded in at 2.5 s from 0.5 s on
     pull(p, 0.1);
     assert(log(p) == "s1 f1 s2 f2");
 
@@ -259,12 +316,13 @@ void native_rate() {
         assert(p.rate() == 48000);
         p.play({1, n44});
         const auto x = take(p, 1);  // p.rate() is read before the song has started, so this asks for 48000 frames
-        assert(p.rate() == 44100 && std::equal(noise.begin(), noise.end(), x.begin()));
+        assert(p.rate() == 44100 && std::equal(noise.begin(), noise.end() - 2 * p.latency(), x.begin() + 2 * p.latency()));
         p.play({2, n48});
         const std::size_t heard = take(p, 0.01).size() / 2;  // asked for at 44.1 kHz, given at 48
         assert(p.rate() == 48000);
         const auto y = take(p, 0.5);
-        for (std::size_t i = 0; i < y.size(); i += 2) assert(y[i] == noise[(i / 2 + heard) % 44100]);
+        const auto late = static_cast<std::size_t>(p.latency());  // the card was opened again: the look-ahead starts empty
+        for (std::size_t i = 0; i < y.size(); i += 2) assert(y[i] == noise[(i / 2 + heard - late) % 44100]);
         p.play({3, wav("n22.wav", 22050, sine(1000, 0.5, 22050), 22050)});  // the card cannot: it stays at 48 kHz
         take(p, 0.1);
         assert(p.rate() == 48000 && p.current() == 3);
@@ -274,7 +332,7 @@ void native_rate() {
         Player p(Player::Output::none, {48000, 44100});
         p.play({1, a});
         p.set_next({2, b});
-        const int heard = static_cast<int>(take(p, 0.01).size() / 2);
+        const int heard = static_cast<int>(take(p, 0.01).size() / 2) - p.latency();
         const auto x = take(p, 1.2);
         double worst = 0;
         for (int i = 0; i < 44100 - heard; ++i)
@@ -353,7 +411,7 @@ void controls() {
     for (const double to : {9.0, 0.0, 5.5, 3.25}) {
         q.seek(to);
         const auto x = pull(q, 0.1);
-        assert(near(x[x.size() - 2], (to + 0.1) / 10, 1e-4));
+        assert(near(x[x.size() - 2], (to + 0.1 - static_cast<double>(q.latency()) / kRate) / 10, 1e-4));
     }
     // Near the end and past it.
     q.set_next({2, ramp});
@@ -416,7 +474,7 @@ void damaged() {
             p.set_crossfade(fade);
             p.play({1, path, 1, 0, path == a ? 20.0 : 130.0});
             p.set_next({2, b});
-            const auto x = pull(p, 1);
+            const auto x = heard(p, 1);
             auto y = pull(p, 2);
             y.insert(y.begin(), x.begin(), x.end());
             assert(p.current() == 2 && log(p) == "s1 f1 s2");
@@ -445,7 +503,7 @@ void loudness_and_levels() {
     Player p(Player::Output::none);
     p.play({1, loud, 4});
     const auto x = pull(p, 1);
-    assert(*std::max_element(x.begin(), x.end()) > 0.9F);  // pull() checks that nothing goes over 1
+    assert(*std::max_element(x.begin(), x.end()) > 0.88F);  // up to the limiter's -1 dBTP; pull() checks that nothing goes over 1
     float bands[32];
     p.levels(bands, 32);
     const auto top = std::max_element(bands, bands + 32) - bands;
@@ -648,6 +706,7 @@ int main() {
     assert(mkdtemp(pattern.data()));
     dir = pattern;
     resampler();
+    limiter();
     gapless();
     crossfade();
     native_rate();
