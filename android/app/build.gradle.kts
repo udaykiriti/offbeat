@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.udaykiriti.offbeat.remote"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.3.8"
+        versionCode = 12
+        versionName = "0.3.9"
     }
 
     // The key stays outside the repo: offbeatKeystore, offbeatKeyAlias and offbeatKeyPassword in
