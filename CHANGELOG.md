@@ -434,3 +434,31 @@ values, and multiplying with the fade and ducking.
 Tests: in `player` (passband, images, aliases and THD+N of both resampler paths, the card at 44.1 kHz bit for bit,
 gapless and crossfade into a 48 kHz song on it, the limiter's ceiling and THD+N at 1 and 9 kHz, untouched when not
 turned up, and the dither against miniaudio's).
+
+## Vocal mode
+
+- Equaliser → Sound mode on the computer: Off, Vocal mode, Night or Wide, with a Strength from 0 to 100 % (70 % to
+  start), saved, off by default. Every part scales with the strength and glides over 300 ms, so switching does not
+  click (largest step 0.008 on a 100 Hz tone at half scale, the equaliser's limit is 0.02); turned off, the music is
+  bit for bit again after half a second. The limiter is on whenever a mode is.
+- Vocal mode works on mid and side: the side down to 0.5 and without what lies under 150 Hz, so the bass stays
+  centred; on mid −4 dB at 300 Hz, +5 dB at 3.2 kHz, +2 dB above 8 kHz and a soft-knee compressor (2.5:1 from
+  −20 dBFS, 10 ms / 150 ms) that gives back on average what it takes away. A slow level match on K-weighted power keeps
+  the loudness where it was. A mono song has no side, so only the mid part acts and left stays equal to right.
+- Measured on a made-up song (a voice with formants at 700 Hz, 1.2 kHz and 2.6 kHz in the middle; a plucked tone hard
+  left, keys and hi-hats hard right, a bass in the middle at 60 Hz), at full strength: voice against instruments from
+  150 Hz to 8 kHz +2.91 → +7.07 dB (+4.2 dB; +2.2 dB at 50 %), over all frequencies −3.51 → −2.21 dB (+1.3 dB: the
+  centred bass is left alone); the voice's 2–5 kHz +4.2 dB; true peak −2.00 → −1.44 dBTP; integrated loudness
+  −14.13 → −14.02 LUFS; 3.0 ms of one core per second of audio.
+- Night: a 3:1 compressor from −30 dBFS, level matched; a song that steps between two levels 20 dB apart comes out
+  9.9 dB apart. Wide: the side up by 1.4 (+2.9 dB) above 150 Hz.
+- On the phone, Settings → Player → Sound mode (Off, Vocal mode, and Night from Android 9) with a Strength slider, and
+  a microphone on Now playing turns Vocal mode on and off. Android's effects see left and right only, so the phone
+  cannot turn the sides down: it uses the same clarity curve and compressor through DynamicsProcessing, with the input
+  turned down by the largest boost, the loudness given back and a limiter at −1 dBFS; on Android 8 the Equalizer's
+  nearest bands, all lowered by the largest boost. Both players now share one audio session, so the effect covers the
+  gapless next song and stays across songs.
+
+Tests: in `player` (the measurements above, the parts of the mix adding up, night, wide, mono, switching, off bit for
+bit, a strength that is not a number), in `app` (the mode buttons, the strength slider and their names), and on the
+JVM the phone's curve at a strength, its headroom and level match, Equalizer's bands and the settings.
