@@ -70,6 +70,7 @@ foreach(part decode lyrics library analysis recommend player app)  # tests/<part
     add_executable(${part}_test tests/${part}_test.cpp)
     target_compile_options(${part}_test PRIVATE -Wall -Wextra -UNDEBUG)
     target_link_libraries(${part}_test PRIVATE offbeat_${part})
+    target_include_directories(${part}_test SYSTEM PRIVATE third_party/miniaudio)  # its declarations; built in decode
     add_test(NAME ${part} COMMAND ${part}_test)
     set_tests_properties(${part} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
   endif()

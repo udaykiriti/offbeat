@@ -13,6 +13,7 @@
 
 #include "analysis/fft.h"
 #include "miniaudio.h"
+#include "player/dither.h"
 #include "player/limiter.h"
 #include "player/source.h"
 #include "player/tap.h"
@@ -141,6 +142,8 @@ struct Player::Impl {
     bool frozen = false;
     Equaliser eq{Player::kRate};
     Limiter limiter{Player::kRate};
+    Dither dither;
+    bool dither_on = false;  // set while the callback is stopped
 
     // Worker only.
     std::vector<std::unique_ptr<Voice>> voices;
@@ -543,7 +546,9 @@ struct Player::Impl {
         c.noPreSilencedOutputBuffer = MA_TRUE;
         c.pUserData = this;
         c.dataCallback = [](ma_device* d, void* out, const void*, ma_uint32 n) {
-            static_cast<Impl*>(d->pUserData)->mix(static_cast<float*>(out), n);
+            auto* self = static_cast<Impl*>(d->pUserData);
+            self->mix(static_cast<float*>(out), n);
+            if (self->dither_on) self->dither.run(static_cast<float*>(out), 2 * std::size_t{n});
         };
         c.notificationCallback = [](const ma_device_notification* e) {
             auto* self = static_cast<Impl*>(e->pDevice->pUserData);
@@ -557,6 +562,7 @@ struct Player::Impl {
         }
         if (r == MA_SUCCESS) {
             device_open = true;
+            dither_on = device.playback.internalFormat == ma_format_s16;  // f32 and the wider integers are left alone
             set_rate(static_cast<int>(device.sampleRate));
             r = ma_device_start(&device);
         }

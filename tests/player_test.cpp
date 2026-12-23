@@ -17,6 +17,8 @@
 
 #include "analysis/fft.h"
 #include "decode/decode.h"
+#include "miniaudio.h"
+#include "player/dither.h"
 #include "player/limiter.h"
 #include "player/source.h"
 #include "player/tap.h"
@@ -219,6 +221,30 @@ void limiter() {
     p.play({1, tone});
     const auto x = heard(p, 0.5);
     for (int i = 0; i < kRate / 2; ++i) assert(x[static_cast<std::size_t>(2 * i)] == sine(9000, 1, kRate, 3)(i).first);
+}
+
+// A card that takes 16-bit integers: miniaudio's conversion cuts towards zero, which turns a quiet tone into a buzz of
+// harmonics. Its own triangular dither hardly helps; the player's dither and rounding in front of it does.
+void dither() {
+    std::vector<float> x(2 * kRate), y(2 * kRate), back(2 * kRate);
+    std::vector<std::int16_t> q(2 * kRate);
+    for (int i = 0; i < kRate; ++i) x[2 * i] = x[2 * i + 1] = static_cast<float>(1.5 / 32768 * std::sin(2 * std::numbers::pi * 1000 * i / kRate));
+    const auto worst = [&](const std::vector<float>& in, ma_dither_mode mode) {
+        ma_pcm_f32_to_s16(q.data(), in.data(), q.size(), mode);
+        for (std::size_t i = 0; i < q.size(); ++i) back[i] = static_cast<float>(q[i]) / 32767;
+        const double one = fit(back, 1000, 0, kRate).amp;
+        double w = -1e9;
+        for (int h = 2; h <= 9; ++h) w = std::max(w, db(fit(back, 1000.0 * h, 0, kRate).amp / one));
+        return w;
+    };
+    const double plain = worst(x, ma_dither_mode_none), theirs = worst(x, ma_dither_mode_triangle);
+    y = x;
+    Dither d;
+    d.run(y.data(), y.size());
+    const double ours = worst(y, ma_dither_mode_none);
+    std::printf("dither, 1 kHz at -87 dBFS to 16 bits, largest harmonic: %.1f dB plain, %.1f dB with miniaudio's triangular "
+                "dither, %.1f dB with the player's\n", plain, theirs, ours);
+    assert(ours < plain - 30);
 }
 
 void gapless() {
@@ -707,6 +733,7 @@ int main() {
     dir = pattern;
     resampler();
     limiter();
+    dither();
     gapless();
     crossfade();
     native_rate();
