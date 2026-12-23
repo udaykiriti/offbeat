@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "player/eq.h"
+#include "player/modes.h"
 
 namespace offbeat {
 
@@ -42,6 +43,7 @@ public:
     void set_volume(float v);             // 0..1, perceptual curve, smoothed
     void set_crossfade(double seconds);   // 0 = gapless
     void set_equaliser(const Equaliser::Curve& db);  // for every song from now on, smoothed
+    void set_mode(SoundMode::Mode mode, float strength);  // vocal, night or wide; strength 0..1; smoothed
 
     bool playing() const;                 // a song is loaded and not paused
     double position() const;              // seconds in the current song, as heard

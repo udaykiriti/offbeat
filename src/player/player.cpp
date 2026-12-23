@@ -141,6 +141,7 @@ struct Player::Impl {
     i64 declick = Player::kRate / 200;  // 5 ms
     bool frozen = false;
     Equaliser eq{Player::kRate};
+    SoundMode sound{Player::kRate};
     Limiter limiter{Player::kRate};
     Dither dither;
     bool dither_on = false;  // set while the callback is stopped
@@ -256,7 +257,7 @@ struct Player::Impl {
         for (std::size_t i = 0; i < n; ++i) {
             frozen = still && master <= 0;
             float l = 0, r = 0;
-            bool boost = eq.active();
+            bool boost = eq.active() || sound.active();
             if (!frozen) {
                 if (cur && cur->ended()) {
                     push(PlayerEvent::finished, cur->item.token);
@@ -294,6 +295,7 @@ struct Player::Impl {
                     }
                 }
                 eq.run(l, r);
+                sound.run(l, r);
                 l *= master;
                 r *= master;
                 master = std::clamp(master + (still ? -1.0F : 1.0F) / static_cast<float>(declick), 0.0F, 1.0F);
@@ -531,6 +533,7 @@ struct Player::Impl {
         declick = r / 200;
         std::lock_guard l(m);
         eq.set_rate(r);
+        sound.set_rate(r);
     }
 
     // `want`: 0 = the card's own rate. Unless `exact`, a rate the card would only reach by resampling gives way to
@@ -705,6 +708,8 @@ void Player::set_equaliser(const Equaliser::Curve& db) {
     std::lock_guard l(d_->m);  // not while the worker designs it for another rate
     d_->eq.set(db);
 }
+
+void Player::set_mode(SoundMode::Mode mode, float strength) { d_->sound.set(mode, strength); }
 
 int Player::rate() const { return d_->rate.load(); }
 

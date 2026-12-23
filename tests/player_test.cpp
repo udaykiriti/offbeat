@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -14,6 +15,7 @@
 #include <numbers>
 #include <random>
 #include <thread>
+#include <tuple>
 
 #include "analysis/fft.h"
 #include "decode/decode.h"
@@ -646,6 +648,266 @@ void equaliser() {
     pull(p, 0.2);
 }
 
+// BS.1770 integrated loudness of interleaved stereo at 48 kHz: the tabulated K-weighting, 400 ms blocks with 75 %
+// overlap, gated at -70 LUFS and 10 LU under the ungated mean.
+double integrated(const std::vector<float>& x) {
+    struct Bq {
+        double b0, b1, b2, a1, a2, z1 = 0, z2 = 0;
+        double run(double v) {
+            const double y = b0 * v + z1;
+            z1 = b1 * v - a1 * y + z2;
+            z2 = b2 * v - a2 * y;
+            return y;
+        }
+    };
+    const std::size_t n = x.size() / 2, block = kRate * 4 / 10, hop = block / 4;
+    std::vector<double> w(n);
+    for (int c = 0; c < 2; ++c) {
+        Bq shelf{1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585};
+        Bq high{1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621};
+        for (std::size_t i = 0; i < n; ++i) {
+            const double v = high.run(shelf.run(x[2 * i + static_cast<std::size_t>(c)]));
+            w[i] += v * v;
+        }
+    }
+    std::vector<double> z;
+    for (std::size_t at = 0; at + block <= n; at += hop) {
+        double sum = 0;
+        for (std::size_t i = at; i < at + block; ++i) sum += w[i];
+        z.push_back(sum / static_cast<double>(block));
+    }
+    const auto lufs = [](double p) { return -0.691 + 10 * std::log10(std::max(p, 1e-20)); };
+    const auto mean = [&](double gate) {
+        double sum = 0;
+        int count = 0;
+        for (const double p : z)
+            if (lufs(p) > gate) sum += p, ++count;
+        return count ? sum / count : 0;
+    };
+    return lufs(mean(lufs(mean(-70)) - 10));
+}
+
+// Made-up songs for the sound modes, at 48 kHz, interleaved. A "voice": harmonics shaped by formants at 700 Hz,
+// 1.2 kHz and 2.6 kHz, its pitch gliding with vibrato, in syllables, centred. "Instruments": a bright plucked tone
+// hard left, keys and noise hard right, quieter noise on both sides apart, and a centred bass at 60 Hz.
+struct Song {
+    std::vector<float> voice, band;
+};
+Song song(double seconds) {
+    const auto n = static_cast<std::size_t>(seconds * kRate);
+    Song s{std::vector<float>(2 * n), std::vector<float>(2 * n)};
+    std::mt19937 rng(7);
+    std::normal_distribution<double> noise(0, 1);
+    const auto formants = [](double f) {
+        double a = 0.004;
+        for (const auto [hz, width, g] : {std::tuple{700.0, 110.0, 1.0}, {1200.0, 120.0, 0.6}, {2600.0, 160.0, 0.35}})
+            a += g / (1 + (f - hz) * (f - hz) / (width * width));
+        return a;
+    };
+    std::array<double, 40> phase{};
+    double guitar = 0, keys = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / kRate, tau = 2 * std::numbers::pi;
+        const double f0 = (190 + 50 * std::sin(tau * 0.13 * t) + 30 * std::floor(std::fmod(t * 1.5, 3))) * (1 + 0.012 * std::sin(tau * 5.5 * t));
+        const double syllable = 0.35 + 0.65 * std::pow(std::sin(std::numbers::pi * std::fmod(t * 3.3, 1)), 2);
+        double v = 0;
+        for (std::size_t h = 0; h < phase.size(); ++h) {
+            const double f = f0 * static_cast<double>(h + 1);
+            if (f > 9000) break;
+            phase[h] += tau * f / kRate;
+            v += formants(f) * std::sin(phase[h]);
+        }
+        v *= 0.09 * syllable;
+        s.voice[2 * i] = s.voice[2 * i + 1] = static_cast<float>(v);
+        const double note = std::fmod(t, 0.5), gf = std::fmod(t, 2) < 1 ? 196 : 247, kf = std::fmod(t, 4) < 2 ? 330 : 392;
+        guitar += tau * gf / kRate, keys += tau * kf / kRate;
+        double g = 0, k = 0;
+        for (int h = 1; h <= 24; ++h) g += std::sin(h * guitar) / h;
+        for (int h = 1; h <= 8; ++h) k += std::sin(h * keys) / (h * h);
+        g *= 0.07 * std::exp(-3 * note);
+        k *= 0.06;
+        const double hat = 0.015 * noise(rng) * std::exp(-30 * std::fmod(t, 0.25)), air = 0.004 * noise(rng);
+        const double bass = 0.10 * std::sin(tau * 60 * t) + 0.03 * std::sin(tau * 120 * t);
+        s.band[2 * i] = static_cast<float>(g + air + bass);
+        s.band[2 * i + 1] = static_cast<float>(k + hat + 0.004 * noise(rng) + bass);
+    }
+    return s;
+}
+
+double energy(const std::vector<float>& x, std::size_t from) {
+    double e = 0;
+    for (std::size_t i = 2 * from; i < x.size(); ++i) e += static_cast<double>(x[i]) * x[i];
+    return e;
+}
+
+double band_energy(const std::vector<float>& x, std::size_t from, double lo, double hi) {  // of (L+R)/2
+    constexpr std::size_t kN = 4096;
+    Fft fft(kN);
+    const auto window = Fft::hann(kN);
+    std::vector<float> a(kN), p(kN / 2 + 1);
+    double e = 0;
+    for (std::size_t at = from; at + kN <= x.size() / 2; at += kN / 2) {
+        for (std::size_t i = 0; i < kN; ++i) a[i] = (x[2 * (at + i)] + x[2 * (at + i) + 1]) / 2 * window[i];
+        fft.power(a.data(), p.data());
+        for (std::size_t b = 0; b < p.size(); ++b)
+            if (const double hz = static_cast<double>(b) * kRate / kN; hz >= lo && hz < hi) e += p[b];
+    }
+    return e;
+}
+
+std::vector<float> left_of(const std::vector<float>& x, int c) {  // one channel, put where true_peak() looks
+    std::vector<float> y(x.size());
+    for (std::size_t i = 0; i < x.size() / 2; ++i) y[2 * i] = x[2 * i + static_cast<std::size_t>(c)];
+    return y;
+}
+
+std::vector<float> through_player(const std::vector<float>& x, SoundMode::Mode mode, float strength) {
+    const int frames = static_cast<int>(x.size() / 2);
+    const auto path = wav("mode.wav", frames, [&](int i) { return std::pair{x[2 * static_cast<std::size_t>(i)], x[2 * static_cast<std::size_t>(i) + 1]}; });
+    Player p(Player::Output::none);
+    p.set_mode(mode, strength);
+    p.play({1, path});
+    return heard(p, static_cast<double>(frames) / kRate);
+}
+
+// Vocal mode on the made-up song: the voice against the instruments, its presence, true peak, loudness and cost.
+// The voice and the instruments go through copies that borrow the whole mix's compressor and level gains, so that
+// each part is measured as it sounds inside the mix.
+void vocal_mode() {
+    const double seconds = 12;
+    Song s = song(seconds);
+    std::vector<float> mix(s.voice.size());
+    for (std::size_t i = 0; i < mix.size(); ++i) mix[i] = s.voice[i] + s.band[i];
+    double top = 0;
+    for (float v : mix) top = std::max(top, static_cast<double>(std::abs(v)));
+    const auto scale = static_cast<float>(std::pow(10, -2 / 20.0) / top);  // the song peaks at -2 dBFS
+    for (auto* x : {&mix, &s.voice, &s.band})
+        for (float& v : *x) v *= scale;
+    const std::size_t from = 3 * kRate;  // the mode has glided in and the level match has settled
+    double gained[2] = {};
+    for (const float strength : {0.5F, 1.0F}) {
+        SoundMode lead(kRate), voice(kRate), band(kRate);
+        for (auto* m : {&lead, &voice, &band}) m->set(SoundMode::vocal, strength);
+        std::vector<float> out = mix, vo = s.voice, bo = s.band;
+        for (std::size_t i = 0; i < out.size(); i += 2) {
+            lead.run(out[i], out[i + 1]);
+            voice.run(vo[i], vo[i + 1], &lead);
+            band.run(bo[i], bo[i + 1], &lead);
+        }
+        double apart = 0;
+        for (std::size_t i = 2 * from; i < out.size(); ++i) apart = std::max(apart, static_cast<double>(std::abs(out[i] - vo[i] - bo[i])));
+        assert(apart < 1e-4);  // the parts add up to the mix
+        const double before = 10 * std::log10(energy(s.voice, from) / energy(s.band, from));
+        const double after = 10 * std::log10(energy(vo, from) / energy(bo, from));
+        // Where the voice is, 150 Hz to 8 kHz: the bass under it does not cover it up. Both channels count.
+        const auto in_band = [&](const std::vector<float>& y) {
+            return band_energy(left_of(y, 0), from, 150, 8000) + band_energy(left_of(y, 1), from, 150, 8000);
+        };
+        const double before_band = 10 * std::log10(in_band(s.voice) / in_band(s.band)), after_band = 10 * std::log10(in_band(vo) / in_band(bo));
+        const double presence = 10 * std::log10(band_energy(vo, from, 2000, 5000) / band_energy(s.voice, from, 2000, 5000));
+        std::printf("vocal mode %3.0f %%: voice to instruments %.2f -> %.2f dB (%+.2f), from 150 Hz to 8 kHz %.2f -> %.2f dB (%+.2f), "
+                    "voice 2-5 kHz %+.2f dB\n", 100 * static_cast<double>(strength), before, after, after - before, before_band, after_band,
+                    after_band - before_band, presence);
+        gained[strength == 1.0F] = after_band - before_band;
+        if (strength == 1.0F) assert(presence > 2);
+    }
+    assert((gained[1] >= 4 && gained[0] >= 1.5));
+    // Through the player, with the limiter.
+    const auto plain = through_player(mix, SoundMode::off, 1), vocal = through_player(mix, SoundMode::vocal, 1);
+    const std::vector<float> tail0(plain.begin() + 2 * from, plain.end()), tail1(vocal.begin() + 2 * from, vocal.end());
+    const double tp0 = db(std::max(true_peak(left_of(plain, 0)), true_peak(left_of(plain, 1))));
+    const double tp1 = db(std::max(true_peak(left_of(vocal, 0)), true_peak(left_of(vocal, 1))));
+    const double lu0 = integrated(tail0), lu1 = integrated(tail1);
+    std::printf("vocal mode: true peak %.2f -> %.2f dBTP, integrated %.2f -> %.2f LUFS (%+.2f LU)\n", tp0, tp1, lu0, lu1, lu1 - lu0);
+    assert((tp1 <= db(Limiter::kCeiling) + 0.01 && std::abs(lu1 - lu0) <= 1));
+    // Cost: one minute through the mode alone.
+    SoundMode m(kRate);
+    m.set(SoundMode::vocal, 1);
+    std::vector<float> x = mix;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int k = 0; k < 5; ++k)
+        for (std::size_t i = 0; i < x.size(); i += 2) m.run(x[i], x[i + 1]);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / (5 * seconds);
+    std::printf("vocal mode: %.3f ms of one core per second of audio\n", ms);
+}
+
+// The other modes, the edges and the joins: night evens out loud and quiet passages, wide widens, a mono song stays
+// mono and untouched in its side, switching does not click, and off is bit for bit once it has rung out.
+void sound_modes() {
+    // Night: a song loud for a second, then 20 dB quieter.
+    const auto steps = [](double hz) {
+        std::vector<float> x(2 * 8 * kRate);
+        for (std::size_t i = 0; i < x.size() / 2; ++i) {
+            const double t = static_cast<double>(i) / kRate, a = std::fmod(t, 2) < 1 ? 0.5 : 0.05;
+            x[2 * i] = x[2 * i + 1] = static_cast<float>(a * std::sin(2 * std::numbers::pi * hz * t));
+        }
+        return x;
+    };
+    const auto spread = [](const std::vector<float>& x) {  // dB between the loud and the quiet second, at the end
+        double loud = 0, quiet = 0;
+        for (std::size_t i = 6 * kRate; i < 8 * static_cast<std::size_t>(kRate); ++i)
+            (i < 7 * static_cast<std::size_t>(kRate) ? loud : quiet) += static_cast<double>(x[2 * i]) * x[2 * i];
+        return 10 * std::log10(loud / quiet);
+    };
+    const auto x = steps(440);
+    const double s0 = spread(x), s1 = spread(through_player(x, SoundMode::night, 1));
+    std::printf("night mode: loud against quiet %.1f -> %.1f dB\n", s0, s1);
+    assert(s1 < s0 - 5);
+    // Wide: a song with its sides; the side grows by 1.4 (2.9 dB) above 150 Hz.
+    const auto stereo = wav("wide.wav", 3 * kRate, [](int i) {
+        const double t = static_cast<double>(i) / kRate;
+        return std::pair{static_cast<float>(0.2 * std::sin(2 * std::numbers::pi * 1000 * t)), static_cast<float>(0.2 * std::sin(2 * std::numbers::pi * 1000 * t + 1))};
+    });
+    const auto side = [](const std::vector<float>& y) {
+        double m = 0, s = 0;
+        for (std::size_t i = y.size() / 2; i < y.size(); i += 2) m += std::pow(y[i] + y[i + 1], 2), s += std::pow(y[i] - y[i + 1], 2);
+        return 10 * std::log10(s / m);
+    };
+    Player w(Player::Output::none), w0(Player::Output::none);
+    w.set_mode(SoundMode::wide, 1);
+    w.play({1, stereo});
+    w0.play({1, stereo});
+    const double d = side(pull(w, 2.5)) - side(pull(w0, 2.5));
+    std::printf("wide mode: side against mid %+.2f dB\n", d);
+    assert(near(d, 20 * std::log10(1.4), 0.3));
+    // Mono stays mono in every mode.
+    const auto mono = wav("mono.wav", 2 * kRate, sine(440, 0.3));
+    for (const auto mode : {SoundMode::vocal, SoundMode::night, SoundMode::wide}) {
+        Player p(Player::Output::none);
+        p.set_mode(mode, 1);
+        p.play({1, mono});
+        const auto y = pull(p, 1.5);
+        for (std::size_t i = 0; i < y.size(); i += 2) assert(y[i] == y[i + 1]);
+    }
+    // Switching on, off and between modes does not click: no step larger than the tone's own.
+    const auto low = wav("low.wav", 5 * kRate, sine(100, 0.5));
+    Player p(Player::Output::none);
+    p.play({1, low});
+    pull(p, 0.5);
+    float step = 0, last = 0;
+    bool first = true;
+    for (int i = 0; i < 30; ++i) {
+        p.set_mode(static_cast<SoundMode::Mode>(i % 4), i % 3 ? 1.F : 0.3F);
+        const auto y = pull(p, 0.07);
+        for (std::size_t k = 0; k < y.size(); k += 2) {
+            if (!first) step = std::max(step, std::abs(y[k] - last));
+            last = y[k], first = false;
+        }
+    }
+    std::printf("sound modes: largest step %f while switching\n", static_cast<double>(step));
+    assert(step < 0.02F);
+    // Off again: after the ring-out the samples are those of the file.
+    p.set_mode(SoundMode::off, 1);
+    pull(p, 1);
+    const auto y = pull(p, 0.1);
+    Player plain(Player::Output::none);
+    plain.play({1, low});
+    plain.render(std::vector<float>(2 * 172800).data(), 172800);  // 0.5 + 30 * 0.07 + 1 s
+    assert(y == pull(plain, 0.1));
+    p.set_mode(SoundMode::vocal, std::nanf(""));  // pull() checks the result
+    pull(p, 0.2);
+}
+
 // One thread gives quick random orders while another pulls sound; the player goes away in whatever state it is in.
 void storm() {
     std::vector<std::string> files;
@@ -743,6 +1005,8 @@ int main() {
     loudness_and_levels();
     tap();
     equaliser();
+    vocal_mode();
+    sound_modes();
     storm();
     std::filesystem::remove_all(dir);
     std::puts("player: ok");
