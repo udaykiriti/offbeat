@@ -217,6 +217,7 @@ fun RemoteScreen(link: Link, seen: Boolean, snack: (String) -> Unit, onForget: (
             strip = strip,
             actions = {
                 SheetButton(Icons.Filled.Search, R.string.search) { searching = true }
+                SheetButton(Ic.Phone, R.string.continue_here) { scope.launch { snack(continueHere(ctx, client)) } }
                 SheetButton(Ic.QueueMusic, R.string.up_next) { queueOpen = true }
             },
             fullScreen = false,

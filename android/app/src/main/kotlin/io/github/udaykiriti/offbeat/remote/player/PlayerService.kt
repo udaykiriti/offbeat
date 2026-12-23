@@ -48,6 +48,10 @@ class PlayerService : Service() {
 
         fun play(ctx: Context, songs: List<Song>, start: Int) = run(ctx) { it.play(songs, start) }
 
+        /** Handoff: another device's queue, in its order, from [atMs] into the song at [start]. */
+        fun handoff(ctx: Context, songs: List<Song>, start: Int, atMs: Long, shuffled: Boolean, repeat: PlayQueue.Repeat) =
+            run(ctx) { it.handoff(songs, start, atMs, shuffled, repeat) }
+
         /** The queue as it was before the app last closed, paused at the saved place (Settings → Resume). */
         fun restore(ctx: Context, songs: List<Song>, start: Int, saved: SavedQueue) = run(ctx) { it.restore(songs, start, saved, false) }
 
@@ -186,6 +190,14 @@ class PlayerService : Service() {
         queue.set(songs, start)
         chosen = true
         open()
+    }
+
+    fun handoff(songs: List<Song>, start: Int, atMs: Long, shuffled: Boolean, repeat: PlayQueue.Repeat) {
+        close("skipped")
+        queue.setAsIs(songs, start, shuffled)
+        queue.repeat = repeat
+        chosen = true
+        open(at = atMs)
     }
 
     fun toggle() = if (playing) pause() else resume()

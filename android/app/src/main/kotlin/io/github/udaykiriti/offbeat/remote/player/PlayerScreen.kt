@@ -360,6 +360,7 @@ private fun HomeScreen(m: Music, snap: Snap, open: (String) -> Unit, onSeeAll: (
         if (m.songs.isEmpty()) return@Screen EmptyState(Ic.Library, stringResource(R.string.empty_music),
             title = stringResource(R.string.empty_music_title))
         val titles = listOf(R.string.recently_played, R.string.most_played, R.string.shelf_playlists).map { stringResource(it) }
+        HandoffCard()  // outside the list: an empty first item would be scrolled past when it fills
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Space.l)) {
             item {
                 Row(Modifier.padding(horizontal = Space.m, vertical = Space.s), Arrangement.spacedBy(12.dp)) {

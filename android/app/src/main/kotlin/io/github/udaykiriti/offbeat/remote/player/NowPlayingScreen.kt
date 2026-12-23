@@ -167,6 +167,7 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
         }
     }
     fun svc(f: (PlayerService) -> Unit) { PlayerService.instance?.let(f) }
+    val link = remember { linkFrom(ctx.getSharedPreferences("offbeat", android.content.Context.MODE_PRIVATE)) }
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -194,7 +195,10 @@ fun PhoneNowPlaying(snap: Snap, image: ImageBitmap?, tint: Color?, shared: Share
                 top = {
                     IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.close_player)) }
                     Box(Modifier.weight(1f), Alignment.Center) { SourceChip(stringResource(R.string.playing_here), Ic.Note) }
-                    Spacer(Modifier.width(48.dp))
+                    if (link == null) Spacer(Modifier.width(48.dp))
+                    else IconButton({ scope.launch { toast(ctx, continueOn(ctx, link)) } }) {
+                        Icon(Ic.Computer, stringResource(R.string.continue_on, link.host.ifEmpty { stringResource(R.string.app_name) }))
+                    }
                 },
                 title = s?.title ?: stringResource(R.string.nothing_playing), subtitle = s?.let(::subtitle) ?: "",
                 posMs = pos, durMs = snap.durMs, playing = snap.playing,

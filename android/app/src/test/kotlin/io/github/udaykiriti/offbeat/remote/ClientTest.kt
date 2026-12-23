@@ -39,6 +39,9 @@ class ClientTest {
                 ex.requestURI.path == "/api/remote/state" -> 200 to state
                 ex.requestURI.path == "/api/remote/cmd" -> 200 to """{"ok":true}"""
                 ex.requestURI.path == "/api/unpair" -> 200 to """{"ok":true}"""
+                ex.requestURI.path == "/api/handoff" && ex.requestMethod == "GET" ->
+                    200 to """{"queue":[17,18],"index":0,"position_ms":61000,"playing":true,"shuffle":false,"repeat":"all"}"""
+                ex.requestURI.path == "/api/handoff" -> 200 to """{"ok":true,"index":0,"skipped":0}"""
                 ex.requestURI.path == "/api/remote/search" -> 200 to """{"results":[{"id":3,"title":"Found","artist":"A"}]}"""
                 ex.requestURI.toString() == "/api/cover?id=17&size=256" -> 200 to "JPEG"
                 else -> 404 to """{"error":"no such song"}"""
@@ -73,6 +76,20 @@ class ClientTest {
             assertEquals(429, e.status)
             assertEquals("wait", e.message)
             assertFalse(e.needsPairing)
+        }
+    }
+
+    @Test
+    fun handoffBothWays() {
+        assertEquals(Handoff(listOf(17L, 18L), 0, 61000, shuffle = false, repeat = "all", playing = true), client().handoff())
+        client().handoff(Handoff(listOf(18L), 0, 1500, shuffle = true, repeat = "one"))
+        assertTrue(seen.last().startsWith("POST /api/handoff Bearer secret "))
+        assertEquals(JSONObject("""{"queue":[18],"index":0,"position_ms":1500,"shuffle":true,"repeat":"one"}""").toString(),
+            JSONObject(seen.last().substringAfter("secret ")).toString())
+        try {
+            client("old").handoff(); fail()
+        } catch (e: ApiException) {
+            assertTrue(e.needsPairing)
         }
     }
 

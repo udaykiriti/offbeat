@@ -177,6 +177,14 @@ class Client(@Volatile var baseUrl: String, var token: String? = null) {
         }
     }
 
+    /** Handoff (docs/protocol-handoff.md): offbeat's queue by id, its place in it and in the song. */
+    fun handoff(): Handoff = parseHandoff(request("GET", "/api/handoff"))
+
+    /** Handoff the other way: [h] replaces offbeat's queue and plays from its place. */
+    fun handoff(h: Handoff) {
+        request("POST", "/api/handoff", handoffJson(h))
+    }
+
     /** offbeat's liked songs, by offbeat id. */
     fun likes(): Set<Long> = request("GET", "/api/likes").optJSONArray("ids").ids().toSet()
 

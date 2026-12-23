@@ -306,4 +306,16 @@
     <!-- Home-screen widget -->
     <string name="widget_description">The song playing on this phone, with its cover, previous, play and next</string>
     <string name="cover">Cover</string>
+    <string name="continue_here">Continue here</string>
+    <string name="continue_on">Continue on %1$s</string>
+    <string name="handoff_here">Playing here. Paused on the computer.</string>
+    <string name="handoff_here_moved">That song is not on this phone; playing the next one it has.</string>
+    <string name="handoff_there">Playing on %1$s.</string>
+    <string name="handoff_there_moved">That song is not on %1$s; it plays the next one it has.</string>
+    <string name="handoff_nothing">Nothing is playing on the computer.</string>
+    <string name="handoff_nothing_here">Nothing is playing on this phone.</string>
+    <string name="handoff_none_here">None of those songs are on this phone. Sync them first.</string>
+    <string name="handoff_none_there">None of these songs came from the computer.</string>
+    <string name="handoff_no_music">Allow offbeat to read your music first.</string>
+    <string name="handoff_old">Update offbeat on the computer to continue there.</string>
 </resources>

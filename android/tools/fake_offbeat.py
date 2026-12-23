@@ -2,7 +2,7 @@
 """A fake offbeat for working on the phone app in an emulator. Python 3 standard library only.
 
 It answers the calls of docs/protocol*.md with made-up data: hello, pair, unpair, remote state/cmd/search,
-cover, sync catalog/file/lyrics/strip, history and likes. Loudness (lufs, peak) and colour strips are made up. It listens on 127.0.0.1 only; the Android emulator
+cover, sync catalog/file/lyrics/strip, history, likes and handoff. Loudness (lufs, peak) and colour strips are made up. It listens on 127.0.0.1 only; the Android emulator
 reaches it at 10.0.2.2:<port> ("Enter address instead" while pairing). The pairing code is 123456.
 
   python3 tools/fake_offbeat.py                    # made-up tone songs (WAV), generated covers
@@ -171,6 +171,24 @@ class Fake:
         else: return 400
         return 200
 
+    def handoff(self, b):
+        """The phone's queue replaces this one, as offbeat does (docs/protocol-handoff.md); returns (status, answer)."""
+        q, i = b.get("queue"), b.get("index")
+        if not isinstance(q, list) or not 0 < len(q) <= 2000 or not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(q):
+            return 400, {"error": "bad queue or index"}
+        if not all(isinstance(x, int) and not isinstance(x, bool) for x in q): return 400, {"error": "song ids, please"}
+        pos = b.get("position_ms", 0)
+        if not isinstance(pos, (int, float)) or b.get("repeat", "off") not in ("off", "all", "one") or not isinstance(b.get("shuffle", False), bool):
+            return 400, {"error": "bad position, shuffle or repeat"}
+        here = [(k, x) for k, x in enumerate(q) if x in self.songs]
+        start = next((n for n, (k, _) in enumerate(here) if k >= i), None)
+        if start is None: return 404, {"error": "None of these songs are on this computer"}
+        same = here[start][0] == i
+        self.current, self.queue = here[start][1], [x for _, x in here[start + 1:]]
+        self.shuffle, self.repeat, self.playing = b.get("shuffle", False), b.get("repeat", "off"), True
+        self.changed(min(max(0, int(pos)), self.songs[self.current]["duration"] * 1000) if same else 0)
+        return 200, {"ok": True, "index": start, "skipped": len(q) - len(here)}
+
     def lyrics(self, s):
         lrc = os.path.splitext(s["full"])[0] + ".lrc"
         if os.path.exists(lrc): return True, open(lrc, encoding="utf-8").read()
@@ -215,7 +233,7 @@ def handler(fake):
             u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; p = u.path
             with fake.lock:
                 if (method, p) == ("GET", "/api/hello"):
-                    return self.send(200, {"app": "offbeat", "version": "0.3.0", "api": 1, "features": ["wait", "etag", "digest", "sent_at", "strip"]})
+                    return self.send(200, {"app": "offbeat", "version": "0.3.0", "api": 1, "features": ["wait", "etag", "digest", "sent_at", "strip", "handoff"]})
                 if (method, p) == ("POST", "/api/pair"):
                     b = self.body() or {}
                     if b.get("code") != CODE: return self.err(401, "wrong code")
@@ -274,6 +292,16 @@ def handler(fake):
                     if not isinstance(b, dict) or len(b.get("entries", [])) > 500: return self.err(400, "bad batch")
                     fake.history += len(b["entries"]); return self.send(200, {"accepted": len(b["entries"]), "duplicate": 0})
                 if (method, p) == ("GET", "/api/likes"): return self.send(200, {"ids": fake.liked})
+                if (method, p) == ("GET", "/api/handoff"):
+                    return self.send(200, {"queue": [fake.current] + fake.queue, "index": 0, "position_ms": fake.position(), "playing": fake.playing,
+                                           "shuffle": fake.shuffle, "repeat": fake.repeat})
+                if (method, p) == ("POST", "/api/handoff"):
+                    if int(self.headers.get("Content-Length") or 0) > 64 << 10: return self.err(413, "Body too large")
+                    b = self.body()
+                    if not isinstance(b, dict): return self.err(400, "bad json")
+                    st, answer = fake.handoff(b)
+                    if st == 200: sys.stderr.write("toast: Continued from a phone\n")
+                    return self.send(st, answer)
             self.err(404, "no such path")
 
         def file(self, s):
@@ -349,6 +377,16 @@ def self_test(fake):
     assert call("/api/sync/strip?id=%d" % s["id"], token=t, headers={"If-None-Match": h["ETag"]})[0] == 304
     assert call("/api/sync/strip?id=99999", token=t)[0] == 404
     assert "ids" in json.loads(call("/api/likes", token=t)[1])
+    assert "handoff" in json.loads(call("/api/hello")[1])["features"]
+    h = json.loads(call("/api/handoff", token=t)[1])
+    assert h["queue"][h["index"]] == fake.current and h["position_ms"] >= 0 and h["repeat"] in ("off", "all", "one")
+    ids = list(fake.songs)
+    code, raw, _ = call("/api/handoff", {"queue": [ids[3], 99999, ids[5]], "index": 1, "position_ms": 10 ** 12, "repeat": "one"}, t)
+    assert code == 200 and json.loads(raw)["skipped"] == 1 and fake.current == ids[5] and fake.queue == [] and fake.pos_ms == 0
+    assert call("/api/handoff", {"queue": [ids[2]], "index": 0, "position_ms": 10 ** 12}, t)[0] == 200
+    assert fake.current == ids[2] and fake.pos_ms == fake.songs[ids[2]]["duration"] * 1000  # clamped to the end
+    assert call("/api/handoff", {"queue": [ids[2]], "index": 1}, t)[0] == 400 and call("/api/handoff", {"queue": [99999], "index": 0}, t)[0] == 404
+    assert call("/api/handoff", {"queue": [ids[2]] * 20000, "index": 0}, t)[0] == 413 and call("/api/handoff", {"queue": [ids[2]], "index": 0})[0] == 401
     assert call("/api/unpair", {}, t)[0] == 200 and call("/api/likes", token=t)[0] == 401
     srv.shutdown()
     print("self-test ok")

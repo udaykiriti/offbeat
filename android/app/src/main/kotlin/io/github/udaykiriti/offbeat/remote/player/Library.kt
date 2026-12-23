@@ -39,12 +39,25 @@ object Library {
         return out
     }
 
-    // The lists Wi-Fi sync saved, then .m3u8 files of other names (copied over USB, or older Android).
-    fun playlists(ctx: Context, songs: List<Song>): List<Playlist> {
+    /** offbeat id -> the song among [songs] that Wi-Fi sync put there; null when it is not on this phone. Reads a file. */
+    fun synced(ctx: Context, songs: List<Song>): (Long) -> Song? {
         val where = SyncIndex.read(SyncIndex.file(ctx))
         val byRow = songs.associateBy { it.id }
         val byPath = songs.associateBy { root + it.rel }
-        val song = { id: Long -> where[id]?.let { at -> SyncIndex.rowOf(at)?.let(byRow::get) ?: byPath[at] } }
+        return { id: Long -> where[id]?.let { at -> SyncIndex.rowOf(at)?.let(byRow::get) ?: byPath[at] } }
+    }
+
+    /** The other way: a song here -> its offbeat id; null for songs that did not come from offbeat. Reads a file. */
+    fun offbeatIds(ctx: Context): (Song) -> Long? {
+        val where = SyncIndex.read(SyncIndex.file(ctx))
+        val byRow = where.entries.mapNotNull { (id, at) -> SyncIndex.rowOf(at)?.let { it to id } }.toMap()
+        val byPath = where.entries.associate { (id, at) -> at to id }
+        return { s: Song -> byRow[s.id] ?: byPath[root + s.rel] }
+    }
+
+    // The lists Wi-Fi sync saved, then .m3u8 files of other names (copied over USB, or older Android).
+    fun playlists(ctx: Context, songs: List<Song>): List<Playlist> {
+        val song = synced(ctx, songs)
         return mergeLists(SyncIndex.readLists(SyncIndex.listsFile(ctx)), song, m3u8s(ctx, songs).map { it.name to it.songs })
             .map { Playlist(it.first, it.second) }
     }

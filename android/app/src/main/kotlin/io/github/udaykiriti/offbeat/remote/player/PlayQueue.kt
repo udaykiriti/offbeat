@@ -28,6 +28,16 @@ class PlayQueue<T>(
         if (shuffle) reshuffle()
     }
 
+    /** Another device's queue in its own play order; [shuffled] only says that it was shuffled there. */
+    fun setAsIs(list: List<T>, start: Int, shuffled: Boolean) {
+        shuffle = false
+        set(list, start)
+        shuffle = shuffled  // turning it off later keeps this order
+    }
+
+    /** Every song in the order it plays; [pos] is the current one's place in it. */
+    fun playOrder(): List<T> = order.map { items[it] }
+
     fun setShuffle(on: Boolean) {
         if (on == shuffle) return
         shuffle = on
