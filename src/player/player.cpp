@@ -25,14 +25,11 @@ namespace offbeat {
 namespace {
 
 using i64 = std::int64_t;
-constexpr i64 kRate = Player::kRate;
-constexpr i64 kDeclick = kRate / 200;       // 5 ms
 constexpr std::size_t kRing = 1 << 17;      // frames, 2.7 s: covers a slow seek or a disk waking up
 constexpr std::size_t kPrebuffer = 8192;    // frames ready before a voice may be heard
 constexpr std::size_t kMaxOut = 8;          // voices fading out at once
 constexpr std::size_t kScope = 4096, kFft = 2048;
 constexpr i64 kUnknown = std::numeric_limits<i64>::max() / 4;
-static_assert(Player::kRate == Source::kOut);
 
 struct Voice {
     PlayItem item;
@@ -40,6 +37,7 @@ struct Voice {
     std::uint64_t serial = 0;               // the control call this answers
     bool silent = false;                    // stands for "nothing": used by stop and by a song that cannot be opened
     bool fresh = true;                      // false: a seek within the song that is already playing
+    int rate = Player::kRate;               // of the ring, the card's when the voice was made
     i64 start = 0, total = 0;               // song position of the first frame; length from the header, 0 = unknown
     std::vector<float> ring;
     std::atomic<std::uint64_t> written{0}, taken{0};
@@ -64,8 +62,8 @@ struct Voice {
     i64 pos() const { return start + static_cast<i64>(rd); }
     // The header may promise more than the file holds; what was decoded decides as soon as it is known.
     i64 end() const { return done_writing ? start + static_cast<i64>(wr) : total > 0 ? total : kUnknown; }
-    i64 fade_end() const { return item.to > 0 ? std::min(end(), std::lround(item.to * kRate)) : end(); }
-    i64 audible() const { return std::max<i64>(0, fade_end() - std::lround(item.from * kRate)); }
+    i64 fade_end() const { return item.to > 0 ? std::min(end(), std::lround(item.to * rate)) : end(); }
+    i64 audible() const { return std::max<i64>(0, fade_end() - std::lround(item.from * rate)); }
     float gain() const {
         constexpr double q = std::numbers::pi / 2;
         double g = base;
@@ -99,6 +97,7 @@ struct Stamped {
 
 struct Player::Impl {
     const Output output;
+    const std::vector<int> pretend;
 
     // Control thread.
     std::uint64_t serial = 0, pend_token = 0;
@@ -116,7 +115,8 @@ struct Player::Impl {
     // Shared atomics.
     std::atomic<Voice*> cut{nullptr}, next{nullptr};  // cut: be heard now; next: follow the current song
     std::atomic<i64> next_half{0};                    // half the length of `next`, so its fades in and out cannot overlap
-    std::atomic<i64> fade{0};
+    std::atomic<double> fade{0};                      // seconds
+    std::atomic<int> rate{Player::kRate};             // changed by the worker only while the callback is stopped
     std::atomic<float> volume{1};
     std::atomic<bool> paused{false};
     std::atomic<std::uint64_t> hold{0};               // stay silent until this serial is heard
@@ -125,7 +125,7 @@ struct Player::Impl {
 
     // Callback to the others. A sequence lock: odd while being written.
     std::atomic<std::uint64_t> lock{0}, token{0}, applied{0};
-    std::atomic<i64> pos{0}, length{0};
+    std::atomic<double> pos{0}, length{0};            // seconds
     std::array<Stamped, 1024> events{};  // shortcut: newer events are dropped when nobody polls for 1024, grow if poll() may pause
     std::atomic<std::uint64_t> ev_w{0}, ev_r{0};
     Tap<kScope> scope;
@@ -136,6 +136,7 @@ struct Player::Impl {
     std::size_t n_outs = 0;
     std::uint64_t my_applied = 0;
     float master = 1, vol = -1, limit = 1;
+    i64 declick = Player::kRate / 200;  // 5 ms
     bool frozen = false;
     Equaliser eq{Player::kRate};
 
@@ -150,7 +151,10 @@ struct Player::Impl {
     const std::vector<float> window = Fft::hann(kFft);
     std::thread worker;
 
-    explicit Impl(Output o) : output(o) { worker = std::thread([this] { work(); }); }
+    Impl(Output o, std::vector<int> p) : output(o), pretend(p.empty() ? std::vector<int>{Player::kRate} : std::move(p)) {
+        if (output == Output::none) set_rate(pretend[0]);
+        worker = std::thread([this] { work(); });
+    }
     ~Impl() {
         {
             std::lock_guard l(m);
@@ -189,17 +193,17 @@ struct Player::Impl {
             cur = nullptr;
         } else {
             for (std::size_t i = 0; i < n_outs; ++i) {
-                if (outs[i]->out_step < 1.0 / kDeclick) outs[i]->fade_out(kDeclick);
+                if (outs[i]->out_step < 1.0 / static_cast<double>(declick)) outs[i]->fade_out(declick);
                 outs[i]->partner = nullptr;
             }
-            if (cur) drop_current(kDeclick);
+            if (cur) drop_current(declick);
         }
         if (v->silent) return retire(v);
         cur = v;
         cur->refresh();
         if (cur->start > 0) {
             cur->in = 0;
-            cur->in_step = 1.0 / kDeclick;
+            cur->in_step = 1.0 / static_cast<double>(declick);
         }
         if (cur->fresh) push(PlayerEvent::started, cur->item.token);
     }
@@ -209,7 +213,7 @@ struct Player::Impl {
         if (!v) return;  // withdrawn at this moment
         v->refresh();
         if (cur) {
-            frames = std::max(std::min(frames, v->audible() / 2), kDeclick);
+            frames = std::max(std::min(frames, v->audible() / 2), declick);
             push(PlayerEvent::finished, cur->item.token);
             cur->partner = v;
             drop_current(frames);
@@ -227,7 +231,8 @@ struct Player::Impl {
         if (frozen && !still && cur && cur->rd == 0) master = 1;  // a new song keeps its attack
         const float v_set = volume.load(std::memory_order_relaxed), target = v_set * v_set * v_set;
         if (vol < 0) vol = target;
-        const i64 fade_len = fade.load(std::memory_order_relaxed);
+        const int hz = rate.load(std::memory_order_relaxed);
+        const i64 fade_len = std::lround(fade.load(std::memory_order_relaxed) * hz);
 
         if (cur) cur->refresh();
         for (std::size_t i = 0; i < n_outs; ++i) {
@@ -288,10 +293,11 @@ struct Player::Impl {
                 l = std::clamp(l * limit, -1.0F, 1.0F) * master;
                 r = std::clamp(r * limit, -1.0F, 1.0F) * master;
                 if (limit < 1) limit = std::min(1.0F, limit + (1 - limit) * 1e-4F + 1e-7F);
-                master = std::clamp(master + (still ? -1.0F : 1.0F) / kDeclick, 0.0F, 1.0F);
+                master = std::clamp(master + (still ? -1.0F : 1.0F) / static_cast<float>(declick), 0.0F, 1.0F);
             }
             scope.put((l + r) / 2);
-            vol += std::clamp(target - vol, -1.0F / (2 * kDeclick), 1.0F / (2 * kDeclick));
+            const float ramp = 1.0F / static_cast<float>(2 * declick);
+            vol += std::clamp(target - vol, -ramp, ramp);
             out[2 * i] = l * vol;
             out[2 * i + 1] = r * vol;
         }
@@ -301,8 +307,8 @@ struct Player::Impl {
         if (cur) cur->taken.store(cur->rd, std::memory_order_release);
         lock.fetch_add(1);
         token.store(cur ? cur->item.token : 0);
-        pos.store(cur ? std::min(cur->pos(), cur->end()) : 0);
-        length.store(cur && cur->end() != kUnknown ? cur->end() : 0);
+        pos.store(cur ? static_cast<double>(std::min(cur->pos(), cur->end())) / hz : 0);
+        length.store(cur && cur->end() != kUnknown ? static_cast<double>(cur->end()) / hz : 0);
         applied.store(my_applied);
         lock.fetch_add(1);
     }
@@ -349,18 +355,20 @@ struct Player::Impl {
     }
 
     static void go_to(Voice& v, double seconds) {
-        v.start = std::lround(std::min(seconds, 1e9) * kRate);
+        v.start = std::lround(std::min(seconds, 1e9) * v.rate);
         if (v.total > 0) v.start = std::min(v.start, v.total);
         // Nothing can be read from there, as in a damaged file: the song is over.
-        if ((v.total > 0 && v.start >= v.total) || (v.start > 0 && !v.src->seek(static_cast<double>(v.start) / kRate)))
+        if ((v.total > 0 && v.start >= v.total) || (v.start > 0 && !v.src->seek(static_cast<double>(v.start) / v.rate)))
             v.eof.store(true, std::memory_order_release);
     }
 
-    std::unique_ptr<Voice> open(const PlayItem& item, double from, std::uint64_t for_serial) {
+    std::unique_ptr<Voice> open(const PlayItem& item, double from, std::uint64_t for_serial, std::unique_ptr<Source> src = nullptr) {
         auto v = std::make_unique<Voice>();
         v->item = item;
         v->serial = for_serial;
-        v->src = std::make_unique<Source>(item.path);
+        v->src = src ? std::move(src) : std::make_unique<Source>(item.path);
+        v->rate = rate.load();
+        v->src->to(v->rate);
         std::string why = v->src->error();
         if (v->src->ok()) {
             v->total = v->src->frames();
@@ -412,6 +420,7 @@ struct Player::Impl {
         v->serial = mail.serial;
         v->fresh = unheard && unheard->fresh;
         v->total = main_voice->total;
+        v->rate = main_voice->rate;
         v->ring.resize(2 * kRing);
         // The old voice plays on from its buffer until the new one is ready.
         v->src = std::move(main_voice->src);
@@ -426,10 +435,14 @@ struct Player::Impl {
         reap();
         if (lost.exchange(false)) device_gone("the sound device stopped");
         if (mail.stop || mail.play) withdraw_next();
-        if ((mail.play || (mail.reopen && main_voice)) && output == Output::device && !device_open) open_device();
+        if (mail.reopen && main_voice && output == Output::device && !device_open) open_device(rate.load(), true);
         if (mail.stop || mail.play) {
             std::unique_ptr<Voice> v;
-            if (mail.play) v = open(*mail.play, mail.seek.value_or(0), mail.serial);
+            if (mail.play) {
+                auto src = std::make_unique<Source>(mail.play->path);
+                settle(src->ok() ? src->rate() : 0);
+                v = open(*mail.play, mail.seek.value_or(0), mail.serial, std::move(src));
+            }
             if (!v) {
                 v = std::make_unique<Voice>();
                 v->silent = true;
@@ -472,12 +485,56 @@ struct Player::Impl {
         }
     }
 
+    // A song started with play() gets the card at the song's own rate when the card runs at that natively, so it is
+    // not resampled at all. Songs that follow it are resampled to the rate in use instead: a gapless join or a
+    // crossfade never waits for the card to be opened again, and never mixes two rates.
+    void settle(int want) {
+        if (output == Output::none) {
+            if (want > 0 && std::find(pretend.begin(), pretend.end(), want) != pretend.end()) set_rate(want);
+            return;
+        }
+        if (device_open) {
+            if (want <= 0 || want == rate.load() || !native(want)) return;
+            close_device();
+        }
+        open_device(want, false);
+    }
+
+    bool native(int want) {
+        ma_device_info info;
+        if (ma_device_get_info(&device, ma_device_type_playback, &info) != MA_SUCCESS) return false;
+        for (ma_uint32 i = 0; i < info.nativeDataFormatCount; ++i)
+            if (info.nativeDataFormats[i].sampleRate == static_cast<ma_uint32>(want) || info.nativeDataFormats[i].sampleRate == 0) return true;
+        return false;
+    }
+
+    // Only while the callback is stopped. A new rate leaves nothing of the old one to be heard.
+    void set_rate(int r) {
+        if (r == rate.load()) return;
+        for (std::size_t i = 0; i < n_outs; ++i) retire(outs[i]);
+        n_outs = 0;
+        if (cur) retire(cur);
+        cur = nullptr;
+        if (Voice* v = cut.exchange(nullptr, std::memory_order_acq_rel)) {
+            if (v == main_voice) main_voice = nullptr;
+            free_voice(v);
+        }
+        vol = -1;
+        limit = 1;
+        rate.store(r);
+        declick = r / 200;
+        std::lock_guard l(m);
+        eq.set_rate(r);
+    }
+
+    // `want`: 0 = the card's own rate. Unless `exact`, a rate the card would only reach by resampling gives way to
+    // its own; exact keeps the rings' rate when the card comes back after it was lost.
     // shortcut: the device stays open while paused or stopped, close it after some idle time if battery use matters
-    void open_device() {
+    void open_device(int want, bool exact) {
         ma_device_config c = ma_device_config_init(ma_device_type_playback);
         c.playback.format = ma_format_f32;
         c.playback.channels = 2;
-        c.sampleRate = kRate;
+        c.sampleRate = static_cast<ma_uint32>(std::max(want, 0));
         c.periodSizeInMilliseconds = 20;
         c.noClip = MA_TRUE;
         c.noPreSilencedOutputBuffer = MA_TRUE;
@@ -490,8 +547,14 @@ struct Player::Impl {
             if (e->type == ma_device_notification_type_stopped && !self->closing.load()) self->lost.store(true);
         };
         ma_result r = ma_device_init(nullptr, &c, &device);
+        if (r == MA_SUCCESS && !exact && want > 0 && !native(want)) {
+            ma_device_uninit(&device);
+            c.sampleRate = 0;
+            r = ma_device_init(nullptr, &c, &device);
+        }
         if (r == MA_SUCCESS) {
             device_open = true;
+            set_rate(static_cast<int>(device.sampleRate));
             r = ma_device_start(&device);
         }
         if (r != MA_SUCCESS) device_gone(ma_result_description(r));
@@ -517,7 +580,7 @@ struct Player::Impl {
 
     struct Heard {
         std::uint64_t token = 0, applied = 0;
-        i64 pos = 0, length = 0;
+        double pos = 0, length = 0;
     };
     Heard heard() const {
         for (;;) {
@@ -550,7 +613,7 @@ struct Player::Impl {
     }
 };
 
-Player::Player(Output output) : d_(std::make_unique<Impl>(output)) {}
+Player::Player(Output output, std::vector<int> pretend) : d_(std::make_unique<Impl>(output, std::move(pretend))) {}
 Player::~Player() = default;
 
 namespace {
@@ -625,11 +688,16 @@ void Player::seek(double seconds) {
 void Player::set_volume(float v) { d_->volume.store(static_cast<float>(sane(v, 0, 1))); }
 
 void Player::set_crossfade(double seconds) {
-    d_->fade.store(std::lround(sane(seconds, 0, 60) * kRate));
+    d_->fade.store(sane(seconds, 0, 60));
     d_->order([](Mail& b) { b.refit = true; });
 }
 
-void Player::set_equaliser(const Equaliser::Curve& db) { d_->eq.set(db); }
+void Player::set_equaliser(const Equaliser::Curve& db) {
+    std::lock_guard l(d_->m);  // not while the worker designs it for another rate
+    d_->eq.set(db);
+}
+
+int Player::rate() const { return d_->rate.load(); }
 
 bool Player::playing() const { return current() != 0 && !d_->paused.load(); }
 
@@ -640,13 +708,13 @@ std::uint64_t Player::current() const {
 
 double Player::position() const {
     const auto h = d_->heard();
-    if (!d_->pending(h)) return static_cast<double>(h.pos) / kRate;
-    return d_->pend_play || h.length == 0 ? d_->pend_pos : std::min(d_->pend_pos, static_cast<double>(h.length) / kRate);
+    if (!d_->pending(h)) return h.pos;
+    return d_->pend_play || h.length == 0 ? d_->pend_pos : std::min(d_->pend_pos, h.length);
 }
 
 double Player::duration() const {
     const auto h = d_->heard();
-    return d_->pending(h) && d_->pend_play ? 0 : static_cast<double>(h.length) / kRate;
+    return d_->pending(h) && d_->pend_play ? 0 : h.length;
 }
 
 std::vector<PlayerEvent> Player::poll() {
@@ -676,7 +744,8 @@ void Player::levels(float* bands, int count) const {
     for (std::size_t i = 0; i < kFft; ++i) x[i] *= d_->window[i];
     static thread_local Fft fft(kFft);
     fft.power(x.data(), p.data());
-    constexpr double lo = 40, hi = 16000, bin = static_cast<double>(kRate) / kFft;
+    constexpr double lo = 40, hi = 16000;
+    const double bin = static_cast<double>(d_->rate.load()) / kFft;
     const std::vector<std::size_t> edge = log_bands(count, lo, hi, bin, p.size());
     for (int b = 0; b < count; ++b) {
         const std::size_t first = edge[b], last = edge[b + 1];

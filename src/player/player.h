@@ -26,7 +26,8 @@ struct PlayerEvent {
 class Player {
 public:
     enum class Output { device, none };  // none: no sound card; the test pulls audio with render()
-    explicit Player(Output output = Output::device);
+    // `pretend`, Output::none only: the rates a sound card would run at natively, its own first.
+    explicit Player(Output output = Output::device, std::vector<int> pretend = {kRate});
     ~Player();
     Player(const Player&) = delete;
     Player& operator=(const Player&) = delete;
@@ -49,8 +50,9 @@ public:
     std::vector<PlayerEvent> poll();      // events since the last call, in order
     void levels(float* bands, int count) const;  // current spectrum 0..1, low to high, for a visualiser
 
-    static constexpr int kRate = 48000;
-    void render(float* stereo, std::size_t frames);  // Output::none only: produce the next frames
+    static constexpr int kRate = 48000;   // before a song has been played, or the card cannot say
+    int rate() const;                     // of what comes out: the card's own, or the song's if the card can run at it
+    void render(float* stereo, std::size_t frames);  // Output::none only: produce the next frames at rate()
 
 private:
     struct Impl;

@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
         sink += static_cast<std::size_t>(x[100] * 1000);
     }
     std::printf("Source 44.1 -> 48 kHz (decode + resample) %5.2f\n", median_ms(kRuns, [&] {
-                    Source s(wav);
+                    Source s(wav, 48000);
                     std::vector<float> out(4096 * 2);
                     while (s.read(out.data(), 4096) == 4096) {
                     }
@@ -157,7 +157,7 @@ int main(int argc, char** argv) {
         const std::string hi = dir + "/offbeat-bench-96.wav";
         write_wav(hi, music(60, 96000), 96000);
         std::printf("Source 96 -> 48 kHz, 1 minute           %8.2f\n", median_ms(kRuns, [&] {
-                        Source s(hi);
+                        Source s(hi, 48000);
                         std::vector<float> out(4096 * 2);
                         while (s.read(out.data(), 4096) == 4096) {
                         }

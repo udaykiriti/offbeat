@@ -1,4 +1,4 @@
-// A file as 48 kHz stereo, with the resampling done here: miniaudio's resampler starts from silence, so two
+// A file as stereo at the rate the sound card runs at, with the resampling done here: miniaudio's resampler starts from silence, so two
 // 44.1 kHz files that belong together would click at the join. This one continues the curve at both ends.
 #pragma once
 #include <algorithm>
@@ -15,17 +15,24 @@ namespace offbeat {
 
 class Source {
 public:
-    static constexpr int kOut = 48000;
+    // `out`: the rate to give; 0 = decide later with to(), once rate() is known.
+    explicit Source(const std::string& path, int out = 0) : dec_(path, 0, 2) {
+        if (out > 0) to(out);
+    }
 
-    explicit Source(const std::string& path) : dec_(path, 0, 2) {
+    int rate() const { return dec_.rate(); }  // the file's own
+
+    // Before the first read().
+    void to(int out) {
+        rate_out_ = out;
         if (!dec_.ok() || dec_.rate() <= 0) return;
-        const int rate = dec_.rate(), g = std::gcd(rate, kOut);
-        up_ = kOut / g;
+        const int rate = dec_.rate(), g = std::gcd(rate, out);
+        up_ = out / g;
         down_ = rate / g;
         if (up_ == down_) return;
         // Flat to 20 kHz, and 115 dB down from the lower of the two Nyquist frequencies on, so nothing above it is
         // mirrored or folded into what is heard. A Kaiser window, sized by Kaiser's formula for that transition.
-        const double stop = std::min(rate, kOut) / 2.0, pass = std::min(20000.0, 0.9 * stop), atten = 115;
+        const double stop = std::min(rate, out) / 2.0, pass = std::min(20000.0, 0.9 * stop), atten = 115;
         const double cut = (pass + stop) / rate, width = 2 * std::numbers::pi * (stop - pass) / rate;
         half_ = 2 * static_cast<std::int64_t>(std::ceil((atten - 7.95) / (2.285 * width) / 4));  // even, for read()
         taps_.resize(static_cast<std::size_t>(up_ * 2 * half_));
@@ -50,7 +57,7 @@ public:
     // as promised by the header; a damaged header's NaN, infinite or absurd length must not reach llround
     std::int64_t frames() const {
         const double d = dec_.duration();
-        return std::isfinite(d) && d > 0 ? std::llround(std::min(d, 1e6) * kOut) : 0;
+        return std::isfinite(d) && d > 0 ? std::llround(std::min(d, 1e6) * rate_out_) : 0;
     }
 
     bool seek(double seconds) {
@@ -135,6 +142,7 @@ private:
     }
 
     Decoder dec_;
+    int rate_out_ = 0;
     std::int64_t up_ = 1, down_ = 1, half_ = 0;
     std::vector<float> taps_;             // up_ phases of 2 * half_ coefficients
     std::vector<float> in_;               // stereo input frames, the first one is frame first_ of the file

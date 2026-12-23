@@ -140,7 +140,7 @@ double db(double v) { return 20 * std::log10(std::max(v, 1e-12)); }
 // A tone at `rate` through Source, 48 kHz out, measured away from both ends.
 Fit through(int rate, double hz, double amp) {
     const auto path = wav("rs.wav", rate, sine(hz, amp, rate), rate);
-    Source s(path);
+    Source s(path, kRate);
     std::vector<float> x(2 * kRate);
     assert(s.read(x.data(), kRate) == static_cast<std::size_t>(kRate));
     // Above the output's Nyquist frequency the tone itself must be gone, so all of it counts as left over.
@@ -238,6 +238,64 @@ void crossfade() {
     s.clear_next();
     pull(s, 2);
     assert(log(s) == "s1 f1 s2 f2");
+}
+
+// A card that runs at 44.1 kHz plays a 44.1 kHz song untouched. A song that follows at another rate is resampled to the
+// card's, so joins and crossfades work as before; play() moves the card to the next song's rate when it can.
+void native_rate() {
+    const auto take = [](Player& p, double seconds) {
+        std::vector<float> x(2 * static_cast<std::size_t>(std::lround(seconds * p.rate())));
+        p.render(x.data(), x.size() / 2);
+        for (float v : x) assert(std::isfinite(v) && std::abs(v) <= 1);
+        return x;
+    };
+    std::mt19937 rng(5);
+    std::vector<float> noise(2 * 44100);
+    for (float& v : noise) v = static_cast<float>(static_cast<int>(rng() % 65536) - 32768) / 32768;  // as from 16 bits
+    const auto n44 = wav("n44.wav", 44100, [&](int i) { return std::pair{noise[2 * i], noise[2 * i + 1]}; }, 44100);
+    const auto n48 = wav("n48.wav", 48000, [&](int i) { return std::pair{noise[i % 44100], noise[(i + 7) % 44100]}; });
+    {
+        Player p(Player::Output::none, {48000, 44100});
+        assert(p.rate() == 48000);
+        p.play({1, n44});
+        const auto x = take(p, 1);  // p.rate() is read before the song has started, so this asks for 48000 frames
+        assert(p.rate() == 44100 && std::equal(noise.begin(), noise.end(), x.begin()));
+        p.play({2, n48});
+        const std::size_t heard = take(p, 0.01).size() / 2;  // asked for at 44.1 kHz, given at 48
+        assert(p.rate() == 48000);
+        const auto y = take(p, 0.5);
+        for (std::size_t i = 0; i < y.size(); i += 2) assert(y[i] == noise[(i / 2 + heard) % 44100]);
+        p.play({3, wav("n22.wav", 22050, sine(1000, 0.5, 22050), 22050)});  // the card cannot: it stays at 48 kHz
+        take(p, 0.1);
+        assert(p.rate() == 48000 && p.current() == 3);
+    }
+    {   // gapless from 44.1 into 48 kHz: one sine on, at 44.1 kHz
+        const auto a = wav("a44.wav", 22050, sine(441.3, 0.5, 44100), 44100), b = wav("b48.wav", 24000, sine(441.3, 0.5, 48000, 24000));
+        Player p(Player::Output::none, {48000, 44100});
+        p.play({1, a});
+        p.set_next({2, b});
+        const int heard = static_cast<int>(take(p, 0.01).size() / 2);
+        const auto x = take(p, 1.2);
+        double worst = 0;
+        for (int i = 0; i < 44100 - heard; ++i)
+            worst = std::max(worst, std::abs(x[static_cast<std::size_t>(2 * i)] - 0.5 * std::sin(2 * std::numbers::pi * 441.3 * (i + heard) / 44100)));
+        std::printf("gapless from 44100 into 48000 Hz on a 44.1 kHz card: largest error %.6f\n", worst);
+        assert(p.rate() == 44100 && worst < 0.004);
+        assert(log(p) == "s1 f1 s2 f2");
+    }
+    {   // crossfade from 44.1 into 48 kHz: the power stays even
+        const auto a = wav("l44.wav", 4 * 44100, flat(0.5F, 0), 44100), b = wav("r48.wav", 4 * kRate, flat(0, 0.5F));
+        Player p(Player::Output::none, {48000, 44100});
+        p.set_crossfade(1);
+        p.play({1, a, 1, 0, 3.5});
+        p.set_next({2, b, 1, 0.5, 0});
+        take(p, 0.01);
+        const auto x = take(p, 5.98);  // with the first 480 frames, to just before the end at 6 s
+        for (std::size_t i = 0; i < x.size(); i += 2) assert(near(x[i] * x[i] + x[i + 1] * x[i + 1], 0.25, 1e-4));
+        assert(p.rate() == 44100 && near(p.position(), 4 + (480 / 44100.0 + 5.98 - 6), 1e-4));
+        take(p, 0.1);
+        assert(log(p) == "s1 f1 s2 f2");
+    }
 }
 
 void controls() {
@@ -592,6 +650,7 @@ int main() {
     resampler();
     gapless();
     crossfade();
+    native_rate();
     controls();
     unreadable();
     damaged();

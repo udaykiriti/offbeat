@@ -18,20 +18,29 @@ public:
 
     static constexpr double hz(std::size_t band) { return 31.25 * static_cast<double>(1 << band); }
 
-    explicit Equaliser(int rate) {
-        for (std::size_t b = 0; b < kBands; ++b) {
-            const double w = 2 * std::numbers::pi * hz(b) / rate;
-            cos_[b] = std::cos(w);
-            alpha_[b] = std::sin(w) / (2 * std::numbers::sqrt2);  // Q = 1.41, one octave wide
+    explicit Equaliser(int rate) { design(rate); }
+
+    // While the callback is stopped, and never at the same time as set(): the same curve, for another rate.
+    void set_rate(int rate) {
+        design(rate);
+        Curve c;
+        for (std::size_t b = 0; b < kBands; ++b) c[b] = target_[b].load(std::memory_order_relaxed);
+        set(c);
+        for (std::size_t i = 0; i <= kBands; ++i) {
+            from_[i] = now_[i] = to_[i] = target_[i].load(std::memory_order_relaxed);
+            if (i < kBands) filter_[i] = filter(i, now_[i]);
         }
+        gain_ = std::pow(10, now_[kBands] / 20);
+        glide_ = kGlide;
+        state_ = {};
     }
 
-    // Any thread. Everything is turned down by as much as the curve lifts its loudest point, so that nothing clips.
+    // Any thread, one at a time. Everything is turned down by as much as the curve lifts its loudest point, so that nothing clips.
     void set(Curve curve) {
         for (float& db : curve) db = std::isfinite(db) ? std::clamp(db, static_cast<float>(-kMax), static_cast<float>(kMax)) : 0;
         double top = 0;
         for (int i = 0; i <= 1000; ++i) {
-            const auto z = std::polar(1.0, -2 * std::numbers::pi * 20 * std::pow(1000, i / 1000.0) / 48000);
+            const auto z = std::polar(1.0, -2 * std::numbers::pi * 20 * std::pow(1000, i / 1000.0) / rate_);
             std::complex<double> h = 1;
             for (std::size_t b = 0; b < kBands; ++b) {
                 const Filter f = filter(b, curve[b]);
@@ -68,7 +77,17 @@ private:
     static constexpr std::size_t kStep = 8;  // frames between looks at the target
     static constexpr int kGlide = 240;         // steps from one curve to the next, 40 ms
 
+    void design(int rate) {
+        rate_ = rate;
+        for (std::size_t b = 0; b < kBands; ++b) {
+            const double w = 2 * std::numbers::pi * hz(b) / rate;
+            cos_[b] = std::cos(w);
+            alpha_[b] = std::sin(w) / (2 * std::numbers::sqrt2);  // Q = 1.41, one octave wide
+        }
+    }
+
     Filter filter(std::size_t b, double db) const {
+        if (hz(b) > 0.45 * rate_) return {};  // a slow card (a headset's 16 kHz) has no room for the top bands
         const double a = std::pow(10, db / 40), n = 1 / (1 + alpha_[b] / a);
         return {(1 + alpha_[b] * a) * n, -2 * cos_[b] * n, (1 - alpha_[b] * a) * n, (1 - alpha_[b] / a) * n};
     }
@@ -104,6 +123,7 @@ private:
     }
     static constexpr int kRingOut = 48000 / 2 / static_cast<int>(kStep);
 
+    double rate_ = 48000;
     std::array<double, kBands> cos_{}, alpha_{};
     std::array<std::atomic<float>, kBands + 1> target_{};  // dB; the last is the gain for all
     std::array<float, kBands + 1> from_{}, now_{}, to_{};
