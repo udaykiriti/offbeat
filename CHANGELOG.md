@@ -381,3 +381,11 @@ songs, the strip-only pass agrees, the band edges), `library` (stored and read b
 songs, forgotten on change), `player` (the tap with one writer and three readers), `app` (the bubble's text, every
 song's strip after analysis, the lazy pass without re-analysis, the seek bar painted and hovered, the Animations
 switch, and the route with its 304).
+
+## Phone app: motion
+
+- Now playing: a new cover slides in from the side the song came from (next from the right, previous from the left); after a swipe it does not slide twice. The big play button sinks and springs back under the finger; play and pause grow and fade into each other. The heart pops when you like a song.
+- Song lists (songs, albums, artists, search, up next): the playing song has three small moving bars in the accent. They are only for show, not the sound, and stand still while paused.
+- Mini player: slides up when a song starts, its line glides instead of jumping, and the title fades to the next song. Its colour and the Now playing background fade between covers.
+- Library lists and grids fade in one after another when they first show, not while scrolling.
+- Settings, Appearance: Animations (on by default). Off, or with the system's Remove animations, every change is instant.
