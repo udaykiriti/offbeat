@@ -4,15 +4,15 @@
 
 # offbeat
 
-<a href="https://github.com/udaykiriti/offbeat/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/udaykiriti/offbeat/actions/workflows/ci.yml/badge.svg"></a>
-<a href="https://github.com/udaykiriti/offbeat/blob/main/LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e27d3c"></a>
-<a href="https://isocpp.org"><img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white"></a>
-<a href="https://www.qt.io"><img alt="Qt 6.4 or newer" src="https://img.shields.io/badge/Qt-6.4%2B-41CD52?logo=qt&logoColor=white"></a>
-<a href="https://github.com/udaykiriti/offbeat#install"><img alt="Linux" src="https://img.shields.io/badge/platform-Linux-FCC624?logo=linux&logoColor=black"></a>
-<a href="https://github.com/udaykiriti/offbeat#formats"><img alt="ffmpeg optional" src="https://img.shields.io/badge/ffmpeg-optional-007808?logo=ffmpeg&logoColor=white"></a>
-<a href="https://github.com/udaykiriti/offbeat#how-it-picks-songs"><img alt="Works offline" src="https://img.shields.io/badge/works-100%25%20offline-2d5248"></a>
-<a href="https://github.com/udaykiriti/offbeat/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/udaykiriti/offbeat?color=5a3348"></a>
-<a href="https://discord.gg/Gy8vqU5nF"><img alt="Discord" src="https://img.shields.io/badge/Discord-join-5a3348?logo=discord&logoColor=white"></a>
+<a href="https://github.com/udaykiriti/offbeat/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/udaykiriti/offbeat/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=2a2733&logo=githubactions&logoColor=white"></a>
+<a href="https://github.com/udaykiriti/offbeat/blob/main/LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e27d3c?style=for-the-badge&labelColor=2a2733&logo=opensourceinitiative&logoColor=white"></a>
+<a href="https://isocpp.org"><img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=for-the-badge&labelColor=2a2733&logo=cplusplus&logoColor=white"></a>
+<a href="https://www.qt.io"><img alt="Qt 6.4 or newer" src="https://img.shields.io/badge/Qt-6.4%2B-41CD52?style=for-the-badge&labelColor=2a2733&logo=qt&logoColor=white"></a>
+<a href="https://github.com/udaykiriti/offbeat#install"><img alt="Linux" src="https://img.shields.io/badge/platform-Linux-FCC624?style=for-the-badge&labelColor=2a2733&logo=linux&logoColor=black"></a>
+<a href="https://github.com/udaykiriti/offbeat#formats"><img alt="ffmpeg optional" src="https://img.shields.io/badge/ffmpeg-optional-007808?style=for-the-badge&labelColor=2a2733&logo=ffmpeg&logoColor=white"></a>
+<a href="https://github.com/udaykiriti/offbeat#how-it-picks-songs"><img alt="Works offline" src="https://img.shields.io/badge/works-100%25%20offline-2d5248?style=for-the-badge&labelColor=2a2733"></a>
+<a href="https://github.com/udaykiriti/offbeat/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/udaykiriti/offbeat?color=5a3348&style=for-the-badge&labelColor=2a2733&logo=git&logoColor=white"></a>
+<a href="https://discord.gg/Gy8vqU5nF"><img alt="Discord" src="https://img.shields.io/badge/Discord-join-5a3348?style=for-the-badge&labelColor=2a2733&logo=discord&logoColor=white"></a>
 
 </div>
 
